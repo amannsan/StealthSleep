@@ -533,14 +533,19 @@ final class HardwareController {
         return true
     }
 
-    /// Watchdog called periodically while locked to keep display, keyboard, and optional mute enforced.
+    /// Watchdog called periodically while locked (and on display reconfiguration when lid reopens)
+    /// to keep display, keyboard, and optional mute enforced.
     func enforceDarkness() {
-        for state in savedDisplayStates {
-            if getAmbientLightCompensation(state.id) == true {
-                _ = setAmbientLightCompensation(state.id, enabled: false)
+        var displayIDsToKeepDark = Set(savedDisplayStates.map { $0.id })
+        for id in activeDisplayIDs() where CGDisplayIsBuiltin(id) != 0 {
+            displayIDsToKeepDark.insert(id)
+        }
+        for id in displayIDsToKeepDark {
+            if getAmbientLightCompensation(id) == true {
+                _ = setAmbientLightCompensation(id, enabled: false)
             }
-            if let current = getDisplayBrightness(state.id), current > 0.001 {
-                _ = setDisplayBrightness(state.id, value: 0.0)
+            if let current = getDisplayBrightness(id), current > 0.001 {
+                _ = setDisplayBrightness(id, value: 0.0)
             }
         }
         if isKeyboardBacklightAvailable, let kb = getKeyboardBrightness(), kb > 0.001 {

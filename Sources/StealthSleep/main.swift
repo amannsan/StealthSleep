@@ -2,24 +2,29 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-private let appVersion = "1.1.0"
+private let appVersion = "1.2.0"
 
 private func printUsage() {
     print("""
     StealthSleep \(appVersion) - Zero-interference Fake Sleep for macOS AI Computer Use
 
     Usage:
-      stealth-sleep lock [--mute|--no-mute] [--timeout <sec>]
-                                            Start password-protected fake sleep
-      stealth-sleep dark [--mute|--no-mute] [--timeout <sec>]
-                                            Darken screen & prevent sleep without Accessibility
-      stealth-sleep unlock                  Immediately unlock & restore brightness/audio (SSH safe)
-      stealth-sleep status                  Print current state, permissions, brightness & mute as JSON
-      stealth-sleep doctor                  Check display API, audio mute API, and permissions
+      stealth-sleep lock [options]          Start password-protected fake sleep
+      stealth-sleep dark [options]          Darken screen & prevent sleep without Accessibility
+      stealth-sleep unlock                  Immediately unlock & restore brightness/audio/sleep
+      stealth-sleep status                  Print current state, permissions, brightness & clamshell as JSON
+      stealth-sleep doctor                  Check display API, audio mute, virtual display & permissions
+      stealth-sleep clamshell-setup         ⚠️ One-time setup for optional lid-closed mode (AC only, sudo)
+      stealth-sleep clamshell-remove        Remove lid-closed sudoers rule & ensure disablesleep 0
       stealth-sleep start                   Launch the menu bar app
       stealth-sleep quit                    Safely unlock and quit the menu bar app
       stealth-sleep --version               Print version
       stealth-sleep help                    Show this help
+
+    Lock / Dark Options:
+      --mute / --no-mute                    Override speaker mute (mutes all audio outputs incl. alerts)
+      --clamshell / --no-clamshell          ⚠️ Override lid-closed mode (AC power only; heat warning applies)
+      --timeout <sec>                       Auto-restore after <sec> seconds
 
     Global Shortcuts (customizable from the menu bar app):
       Control + Option + L (default)        Start full StealthSleep lock (editable or disableable)
@@ -85,8 +90,110 @@ private func ensureAppRunning() -> Bool {
     return false
 }
 
+private func runClamshellSetup() -> Int32 {
+    let user = NSUserName()
+    print("""
+    ⚠️  THERMAL WARNING — Optional Lid-Closed Clamshell Mode (Advanced)
+    ------------------------------------------------------------------
+    MacBooks (especially fanless MacBook Air) dissipate heat through the
+    keyboard surface. Running sustained heavy workloads with the lid closed
+    can cause elevated temperatures and thermal throttling.
+
+    Built-in safety protections:
+      • Active ONLY while connected to AC power (refuses battery mode)
+      • Power Protect: unplugging AC immediately restores `disablesleep 0`
+      • Crash Guard: even if killed with SIGKILL, reverts `disablesleep 0` in ~2s
+      • Spawns a native CGVirtualDisplay so AI screenshots & input never drop
+
+    This setup installs a least-privilege sudoers rule at:
+      \(ClamshellController.sudoersPath)
+    permitting ONLY these two exact commands without a password:
+      \(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1
+      \(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0
+
+    Proceed at your own discretion? [y/N]:
+    """, terminator: " ")
+
+    guard let answer = readLine()?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+          answer == "y" || answer == "yes" else {
+        print("Cancelled.")
+        return 0
+    }
+
+    let tmpFile = "/tmp/stealth-sleep-sudoers-\(getpid()).tmp"
+    let content = """
+    # Managed by StealthSleep (least-privilege lid-closed mode)
+    \(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1
+    \(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0
+    """
+
+    do {
+        try content.write(toFile: tmpFile, atomically: true, encoding: .utf8)
+    } catch {
+        fputs("Error: Could not write temporary file: \(error)\n", stderr)
+        return 1
+    }
+    defer { try? FileManager.default.removeItem(atPath: tmpFile) }
+
+    // Validate syntax with visudo BEFORE installing into /etc/sudoers.d
+    let checkCmd = """
+    set -e
+    sudo /usr/sbin/visudo -cf "\(tmpFile)"
+    sudo /usr/bin/install -o root -g wheel -m 0440 "\(tmpFile)" "\(ClamshellController.sudoersPath)"
+    sudo /usr/sbin/visudo -cf "\(ClamshellController.sudoersPath)"
+    """
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+    proc.arguments = ["-c", checkCmd]
+    do {
+        try proc.run()
+        proc.waitUntilExit()
+    } catch {
+        fputs("Error: Setup failed: \(error)\n", stderr)
+        return 1
+    }
+
+    if proc.terminationStatus == 0 {
+        print("")
+        print("Clamshell setup complete! You can now enable '⚠️ Allow Lid-Closed Mode' in the menu bar")
+        print("or run `stealth-sleep lock --clamshell` while connected to AC power.")
+        print("To remove anytime: `stealth-sleep clamshell-remove`")
+        return 0
+    } else {
+        fputs("Error: sudo/visudo installation failed (exit \(proc.terminationStatus)).\n", stderr)
+        return 1
+    }
+}
+
+private func runClamshellRemove() -> Int32 {
+    let cmd = """
+    set -e
+    sudo /usr/bin/pmset -a disablesleep 0
+    sudo /bin/rm -f "\(ClamshellController.sudoersPath)"
+    """
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+    proc.arguments = ["-c", cmd]
+    do {
+        try proc.run()
+        proc.waitUntilExit()
+    } catch {
+        fputs("Error: Removal failed: \(error)\n", stderr)
+        return 1
+    }
+
+    if proc.terminationStatus == 0 {
+        print("Removed \(ClamshellController.sudoersPath) and ensured `disablesleep 0`.")
+        return 0
+    } else {
+        fputs("Error: Removal failed (exit \(proc.terminationStatus)).\n", stderr)
+        return 1
+    }
+}
+
 private func runDoctor() -> Int32 {
     let hw = HardwareController.shared
+    let cs = ClamshellController.shared
     let displayID = hw.primaryBuiltinDisplayID()
     let brightness = hw.getDisplayBrightness(displayID)
     let ambient = hw.getAmbientLightCompensation(displayID)
@@ -113,6 +220,7 @@ private func runDoctor() -> Int32 {
     print("macOS:                 \(osVer)")
     print("Architecture:          \(arch)")
     print("User (OpenDirectory):  \(NSUserName())")
+    print("Power Source:          \(cs.powerSourceDescription)")
     print("App Bundle:            \(appPath)")
     print("Menu Bar App Running:  \(appRunning ? "Yes" : "No")")
     print("Built-in Display:      \(hw.hasBuiltinDisplay ? "Yes (ID \(displayID))" : "No (Primary ID \(displayID))")")
@@ -128,6 +236,8 @@ private func runDoctor() -> Int32 {
     }
     print("Keyboard Backlight:    \(hw.isKeyboardBacklightAvailable ? "Supported" : "Not detected (skipped safely)")")
     print("Speaker Mute (Audio):  \(hw.isAudioMuteAvailable ? "Supported (CoreAudio, \(hw.muteableOutputDeviceCount) output device(s))" : "Unavailable")")
+    print("Virtual Display API:   \(cs.isVirtualDisplayAPIAvailable ? "Supported (CGVirtualDisplay)" : "Unavailable")")
+    print("Clamshell (Lid-Closed):\(cs.isSudoersConfigured ? " Configured (AC only, heat warning applies)" : " Not configured (optional: `stealth-sleep clamshell-setup`)")")
     print("Screen Recording:      \(screenCaptureOK ? "Granted (ready for Computer Use)" : "Not granted for current terminal")")
 
     if let trusted = appAccessibilityTrusted {
@@ -152,9 +262,10 @@ private func runDoctor() -> Int32 {
     return hw.isBrightnessAPIAvailable ? 0 : 1
 }
 
-private func parseLockCLIOptions(from args: [String]) -> (timeout: Int?, muteOverride: Bool?) {
+private func parseLockCLIOptions(from args: [String]) -> (timeout: Int?, muteOverride: Bool?, clamshellOverride: Bool?) {
     var timeout: Int? = nil
     var muteOverride: Bool? = nil
+    var clamshellOverride: Bool? = nil
     var i = 1
     while i < args.count {
         let a = args[i]
@@ -162,6 +273,10 @@ private func parseLockCLIOptions(from args: [String]) -> (timeout: Int?, muteOve
             muteOverride = true
         } else if a == "--no-mute" {
             muteOverride = false
+        } else if a == "--clamshell" {
+            clamshellOverride = true
+        } else if a == "--no-clamshell" {
+            clamshellOverride = false
         } else if (a == "--timeout" || a == "-t"), i + 1 < args.count, let sec = Int(args[i + 1]) {
             timeout = sec
             i += 1
@@ -170,10 +285,10 @@ private func parseLockCLIOptions(from args: [String]) -> (timeout: Int?, muteOve
         }
         i += 1
     }
-    return (timeout, muteOverride)
+    return (timeout, muteOverride, clamshellOverride)
 }
 
-private func buildIPCCommand(_ base: String, timeout: Int?, muteOverride: Bool?) -> String {
+private func buildIPCCommand(_ base: String, timeout: Int?, muteOverride: Bool?, clamshellOverride: Bool?) -> String {
     var parts = [base]
     if let sec = timeout {
         parts.append("timeout=\(sec)")
@@ -181,7 +296,20 @@ private func buildIPCCommand(_ base: String, timeout: Int?, muteOverride: Bool?)
     if let mute = muteOverride {
         parts.append("mute=\(mute ? "true" : "false")")
     }
+    if let cs = clamshellOverride {
+        parts.append("clamshell=\(cs ? "true" : "false")")
+    }
     return parts.joined(separator: " ")
+}
+
+private func explainClamshellError(_ reply: String) {
+    if reply.contains("ac_power_required") {
+        fputs("Error: Lid-closed clamshell mode requires AC power (refused on battery for thermal safety).\n", stderr)
+    } else if reply.contains("clamshell_setup_required") {
+        fputs("Error: Lid-closed mode is not configured yet. Run `stealth-sleep clamshell-setup` first.\n", stderr)
+    } else {
+        fputs("Error: Could not engage lid-closed mode (\(reply)).\n", stderr)
+    }
 }
 
 private func runCLI(args: [String]) -> Int32 {
@@ -199,6 +327,12 @@ private func runCLI(args: [String]) -> Int32 {
     case "doctor":
         return runDoctor()
 
+    case "clamshell-setup":
+        return runClamshellSetup()
+
+    case "clamshell-remove":
+        return runClamshellRemove()
+
     case "start":
         if ensureAppRunning() {
             print("StealthSleep menu bar app is running.")
@@ -214,17 +348,18 @@ private func runCLI(args: [String]) -> Int32 {
             return 1
         }
 
-        let ipcCmd = buildIPCCommand("lock", timeout: opts.timeout, muteOverride: opts.muteOverride)
+        let ipcCmd = buildIPCCommand("lock", timeout: opts.timeout, muteOverride: opts.muteOverride, clamshellOverride: opts.clamshellOverride)
         guard let reply = SocketBridge.sendCommand(ipcCmd) else {
             fputs("Error: Could not communicate with StealthSleep app.\n", stderr)
             return 1
         }
 
         if reply.hasPrefix("ok:locked") {
+            let csNote = reply.contains(":clamshell") ? " [⚠️ Clamshell AC Mode Active]" : ""
             if let sec = opts.timeout {
-                print("StealthSleep engaged (auto-restore in \(sec)s, or type macOS login password + Return).")
+                print("StealthSleep engaged\(csNote) (auto-restore in \(sec)s, or type macOS login password + Return).")
             } else {
-                print("StealthSleep engaged (type macOS login password + Return to unlock).")
+                print("StealthSleep engaged\(csNote) (type macOS login password + Return to unlock).")
             }
             return 0
         } else if reply == "ok:already_locked" {
@@ -242,6 +377,9 @@ private func runCLI(args: [String]) -> Int32 {
             p.arguments = ["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]
             try? p.run()
             return 2
+        } else if reply.hasPrefix("error:clamshell:") {
+            explainClamshellError(reply)
+            return 3
         } else {
             fputs("Error: \(reply)\n", stderr)
             return 1
@@ -253,22 +391,26 @@ private func runCLI(args: [String]) -> Int32 {
             return 1
         }
 
-        let ipcCmd = buildIPCCommand("dark", timeout: opts.timeout, muteOverride: opts.muteOverride)
+        let ipcCmd = buildIPCCommand("dark", timeout: opts.timeout, muteOverride: opts.muteOverride, clamshellOverride: opts.clamshellOverride)
         guard let reply = SocketBridge.sendCommand(ipcCmd) else {
             fputs("Error: Could not communicate with StealthSleep app.\n", stderr)
             return 1
         }
 
         if reply.hasPrefix("ok:dark_only") {
+            let csNote = reply.contains(":clamshell") ? " [⚠️ Clamshell AC Mode Active]" : ""
             if let sec = opts.timeout {
-                print("Dark-only stealth mode engaged (auto-restore in \(sec)s, or press ⌃⌥U / `stealth-sleep unlock`).")
+                print("Dark-only stealth mode engaged\(csNote) (auto-restore in \(sec)s, or press ⌃⌥U / `stealth-sleep unlock`).")
             } else {
-                print("Dark-only stealth mode engaged (press ⌃⌥U or run `stealth-sleep unlock` to restore).")
+                print("Dark-only stealth mode engaged\(csNote) (press ⌃⌥U or run `stealth-sleep unlock` to restore).")
             }
             return 0
         } else if reply == "ok:already_locked" {
             print("StealthSleep is already active.")
             return 0
+        } else if reply.hasPrefix("error:clamshell:") {
+            explainClamshellError(reply)
+            return 3
         } else {
             fputs("Error: \(reply)\n", stderr)
             return 1
@@ -279,8 +421,9 @@ private func runCLI(args: [String]) -> Int32 {
             print("Unlocked (\(reply)).")
             return 0
         } else {
+            ClamshellController.shared.disengage(reason: "emergency")
             HardwareController.shared.emergencyRestoreDisplayBrightness()
-            print("App was not running; ran emergency display brightness restore.")
+            print("App was not running; ran emergency display & sleep restore.")
             return 0
         }
 

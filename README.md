@@ -82,8 +82,9 @@ flowchart LR
   * **Apple Studio Display / Pro Display XDR**
 * **Third-Party External Monitors**:
   * Most non-Apple HDMI / DisplayPort / USB-C monitors do not expose full backlight cutoff via macOS brightness APIs. StealthSleep targets built-in & Apple displays for 100% screenshot-safe hardware blackout.
-* **Keep the Lid Open**:
-  * On MacBooks, leave the lid open during StealthSleep (closing the lid triggers hardware clamshell sleep). Both screen and keyboard backlights are completely off—indistinguishable from powered off.
+* **Lid-Open Default (Recommended for Thermals)**:
+  * By default, keep the lid open on MacBooks (both screen and keyboard backlights are completely off, indistinguishable from powered off, while preserving optimal keyboard-surface heat dissipation).
+  * Need **lid-closed operation** while plugged into AC power? See the optional [⚠️ Lid-Closed Clamshell Mode](#-optional-lid-closed-clamshell-mode-ac-power-only--heat-warning) below.
 
 ---
 
@@ -116,7 +117,8 @@ This compiles (zero third-party dependencies), ad-hoc signs, and installs:
 
 ### Menu Bar App
 * **Start StealthSleep**: Click **🌙 → Start StealthSleep**, or press your customizable global shortcut (default: **`⌃⌥L`**).
-* **Mute Speakers While Locked** *(optional)*: Toggle **🌙 → Mute Speakers While Locked** to silence audio output during StealthSleep and restore your previous mute state upon unlock.
+* **Mute All Speakers While Locked** *(optional)*: Toggle **🌙 → Mute All Speakers While Locked** to silence all audio outputs (including system alert chimes) and restore each device's previous mute state on unlock.
+* **⚠️ Allow Lid-Closed Mode (AC Only · Heat Warning)** *(optional, advanced)*: Opt-in lid-closed operation while connected to AC power (see warning & setup below).
 * **Customize Shortcut**: Click **🌙 → Set Shortcut...** and press any key combination you like (or disable the shortcut completely).
 * **Launch at Login**: Toggle **🌙 → Launch at Login** (`SMAppService`).
 
@@ -129,15 +131,44 @@ This compiles (zero third-party dependencies), ad-hoc signs, and installs:
 
 ```bash
 stealth-sleep lock                        # Start full password-protected fake sleep
-stealth-sleep lock --mute                 # Engage fake sleep + mute speakers (auto-restored on unlock)
+stealth-sleep lock --mute                 # Engage fake sleep + mute all speakers/alerts
 stealth-sleep lock --no-mute              # Engage fake sleep without muting speakers
+stealth-sleep lock --clamshell            # ⚠️ Engage lid-closed mode (AC power only; requires setup)
 stealth-sleep lock --timeout 30           # Auto-restore after 30 seconds
-stealth-sleep dark [--mute]               # Accessibility-free blackout + keep-awake (unlock: ⌃⌥U or `unlock`)
-stealth-sleep unlock                      # Immediately unlock & restore brightness/audio (SSH safe)
-stealth-sleep status                      # Print live state, mode, brightness, mute & permissions as JSON
-stealth-sleep doctor                      # Diagnose display API, CoreAudio mute, and permissions
+stealth-sleep dark [--mute] [--clamshell] # Accessibility-free blackout + keep-awake (unlock: ⌃⌥U)
+stealth-sleep unlock                      # Immediately unlock & restore brightness/audio/sleep (SSH safe)
+stealth-sleep status                      # Print live state, mode, brightness, mute & clamshell as JSON
+stealth-sleep doctor                      # Diagnose display API, CoreAudio mute, virtual display & permissions
+stealth-sleep clamshell-setup             # ⚠️ One-time least-privilege setup for lid-closed mode
+stealth-sleep clamshell-remove            # Remove lid-closed sudoers rule & ensure disablesleep 0
 stealth-sleep start                       # Launch the menu bar app
 stealth-sleep quit                        # Safely unlock and quit the menu bar app
+```
+
+---
+
+## ⚠️ Optional: Lid-Closed Clamshell Mode (AC Power Only · Heat Warning)
+
+> **⚠️ Thermal Warning (Use at Your Own Discretion):**
+> MacBooks — especially **fanless MacBook Air** models — dissipate a significant portion of heat through the **keyboard surface**. Running sustained heavy AI or GPU workloads with the lid closed can trap heat, increase temperatures, and trigger thermal throttling or accelerate battery wear. For prolonged heavy jobs, leaving the lid open (default mode) is always safer and cooler.
+
+If you explicitly want **lid-closed operation while plugged into AC power** so your AI Computer Use agents keep taking screenshots and controlling the GUI even with the laptop closed:
+
+### How It Solves Both Lid-Closed Obstacles
+1. **Virtual Display Continuity (`CGVirtualDisplay`)**: Normally, closing a MacBook lid disconnects the built-in panel so macOS has 0 active screens (breaking screenshots and GUI coordinates). Clamshell mode spawns a native `CGVirtualDisplay` mirrored to your built-in display before blackout—so closing the lid seamlessly keeps a live screen for AI vision and input without scattering windows. Reopening the lid immediately re-blacks-out the built-in panel via `CGDisplayRegisterReconfigurationCallback` until you type your password.
+2. **Built-In Safety Protections**:
+   * **AC Power Only**: Refuses to engage on battery (if enabled as a menu bar preference, battery mode falls back safely to normal lid-open behavior).
+   * **Power Protect**: Real-time `IOKit` power-source monitoring immediately reverts `pmset -a disablesleep 0` and destroys the virtual display the instant AC power is unplugged (preventing overheating inside a backpack).
+   * **Crash Guard**: Even if the app is forcefully terminated (`kill -9`), a tiny companion watchdog reverts `disablesleep 0` within ~2 seconds.
+   * **Least-Privilege `sudoers`**: `clamshell-setup` installs a strictly scoped rule at `/etc/sudoers.d/stealth-sleep` (verified via `visudo`) allowing **only** `/usr/bin/pmset -a disablesleep 1` and `/usr/bin/pmset -a disablesleep 0`.
+
+### Setup & Removal
+```bash
+# One-time setup (displays thermal warning and asks for confirmation)
+stealth-sleep clamshell-setup
+
+# Remove anytime and guarantee disablesleep 0
+stealth-sleep clamshell-remove
 ```
 
 ---

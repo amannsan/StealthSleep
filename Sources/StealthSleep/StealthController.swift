@@ -10,11 +10,12 @@ enum StealthMode: String {
 }
 
 enum LockResult {
-    case locked(timeoutSeconds: Int?)
+    case locked(timeoutSeconds: Int?, clamshellActive: Bool)
     case alreadyLocked
     case failedAccessibility
     case failedEventTap
     case failedBrightnessAPI
+    case failedClamshell(String)
 }
 
 /// Core controller that coordinates sleep assertions, display/keyboard blackout,
@@ -44,10 +45,17 @@ final class StealthController {
     private let bufferIdleResetSeconds: TimeInterval = 20.0
     private let verifyQueue = DispatchQueue(label: "io.github.amannsan.StealthSleep.verify", qos: .userInteractive)
     private static let mutePrefKey = "StealthSleep.audio.muteWhileLocked"
+    private static let clamshellPrefKey = "StealthSleep.clamshell.allowLidClosed"
+    private var displayReconfigRegistered = false
 
     var muteSpeakersPreference: Bool {
         get { UserDefaults.standard.bool(forKey: Self.mutePrefKey) }
         set { UserDefaults.standard.set(newValue, forKey: Self.mutePrefKey) }
+    }
+
+    var clamshellPreference: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.clamshellPrefKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.clamshellPrefKey) }
     }
 
     private init() {
@@ -68,7 +76,7 @@ final class StealthController {
     // MARK: - Lock / Dark / Unlock
 
     @discardableResult
-    func lock(timeoutSeconds: Int? = nil, muteOverride: Bool? = nil) -> LockResult {
+    func lock(timeoutSeconds: Int? = nil, muteOverride: Bool? = nil, clamshellOverride: Bool? = nil) -> LockResult {
         assert(Thread.isMainThread, "StealthController.lock must be called on main thread")
 
         if isLocked {
@@ -83,15 +91,46 @@ final class StealthController {
             return .failedAccessibility
         }
 
+        let explicitClamshell = (clamshellOverride == true)
+        let wantClamshell = clamshellOverride ?? clamshellPreference
+
+        // If user explicitly requested --clamshell, validate requirements upfront before darkening.
+        if explicitClamshell {
+            if !ClamshellController.shared.isOnACPower {
+                return .failedClamshell(ClamshellController.EngageError.notOnACPower.rawValue)
+            }
+            if !ClamshellController.shared.isSudoersConfigured {
+                return .failedClamshell(ClamshellController.EngageError.sudoersNotConfigured.rawValue)
+            }
+        }
+
         // CRITICAL SAFETY: Install and enable the CGEventTap BEFORE turning off the display.
         guard installEventTap() else {
             return .failedEventTap
         }
 
+        let builtinID = HardwareController.shared.primaryBuiltinDisplayID()
         let shouldMute = muteOverride ?? muteSpeakersPreference
         guard HardwareController.shared.engageStealth(muteSpeakers: shouldMute) else {
             removeEventTap()
             return .failedBrightnessAPI
+        }
+
+        // Engage optional lid-closed clamshell mode if requested & on AC power
+        var clamshellActive = false
+        if wantClamshell {
+            if let err = ClamshellController.shared.engage(mirrorOf: builtinID, onAutoDisengaged: { [weak self] _ in
+                self?.onStateChanged?(self?.isLocked ?? false)
+            }) {
+                if explicitClamshell {
+                    HardwareController.shared.restore()
+                    removeEventTap()
+                    return .failedClamshell(err.rawValue)
+                }
+                // Automatic fallback: if preference is ON but on battery, stay safely in lid-open mode
+            } else {
+                clamshellActive = true
+            }
         }
 
         mode = .fullLock
@@ -100,6 +139,7 @@ final class StealthController {
         lastKeyInputAt = nil
         pendingCandidate = nil
 
+        registerDisplayReconfigurationCallback()
         startWatchdog()
 
         if let sec = timeoutSeconds, sec > 0 {
@@ -109,15 +149,15 @@ final class StealthController {
         }
 
         onStateChanged?(true)
-        return .locked(timeoutSeconds: timeoutSeconds)
+        return .locked(timeoutSeconds: timeoutSeconds, clamshellActive: clamshellActive)
     }
 
     /// Accessibility-free stealth blackout: turns off display & keyboard backlight,
     /// locks brightness at 0.0 via watchdog, and prevents display/system sleep.
     /// AI screen capture and Computer Use continue working at 100%.
-    /// Unlock via `stealth-sleep unlock` or `Control + Option + Command + U`.
+    /// Unlock via `stealth-sleep unlock` or `Control + Option + U`.
     @discardableResult
-    func engageDarkOnly(timeoutSeconds: Int? = nil, muteOverride: Bool? = nil) -> LockResult {
+    func engageDarkOnly(timeoutSeconds: Int? = nil, muteOverride: Bool? = nil, clamshellOverride: Bool? = nil) -> LockResult {
         assert(Thread.isMainThread, "StealthController.engageDarkOnly must be called on main thread")
 
         if isLocked {
@@ -128,9 +168,36 @@ final class StealthController {
             return .failedBrightnessAPI
         }
 
+        let explicitClamshell = (clamshellOverride == true)
+        let wantClamshell = clamshellOverride ?? clamshellPreference
+
+        if explicitClamshell {
+            if !ClamshellController.shared.isOnACPower {
+                return .failedClamshell(ClamshellController.EngageError.notOnACPower.rawValue)
+            }
+            if !ClamshellController.shared.isSudoersConfigured {
+                return .failedClamshell(ClamshellController.EngageError.sudoersNotConfigured.rawValue)
+            }
+        }
+
+        let builtinID = HardwareController.shared.primaryBuiltinDisplayID()
         let shouldMute = muteOverride ?? muteSpeakersPreference
         guard HardwareController.shared.engageStealth(muteSpeakers: shouldMute) else {
             return .failedBrightnessAPI
+        }
+
+        var clamshellActive = false
+        if wantClamshell {
+            if let err = ClamshellController.shared.engage(mirrorOf: builtinID, onAutoDisengaged: { [weak self] _ in
+                self?.onStateChanged?(self?.isLocked ?? false)
+            }) {
+                if explicitClamshell {
+                    HardwareController.shared.restore()
+                    return .failedClamshell(err.rawValue)
+                }
+            } else {
+                clamshellActive = true
+            }
         }
 
         mode = .darkOnly
@@ -139,6 +206,7 @@ final class StealthController {
         lastKeyInputAt = nil
         pendingCandidate = nil
 
+        registerDisplayReconfigurationCallback()
         startWatchdog()
 
         if let sec = timeoutSeconds, sec > 0 {
@@ -148,7 +216,7 @@ final class StealthController {
         }
 
         onStateChanged?(true)
-        return .locked(timeoutSeconds: timeoutSeconds)
+        return .locked(timeoutSeconds: timeoutSeconds, clamshellActive: clamshellActive)
     }
 
     func unlock(reason: String) {
@@ -162,7 +230,10 @@ final class StealthController {
         let wasLocked = isLocked
         stopTimeoutTimer()
         stopWatchdog()
+        unregisterDisplayReconfigurationCallback()
         removeEventTap()
+
+        ClamshellController.shared.disengage(reason: reason)
 
         passwordBuffer = ""
         lastKeyInputAt = nil
@@ -177,6 +248,33 @@ final class StealthController {
         } else {
             HardwareController.shared.emergencyRestoreDisplayBrightness()
         }
+    }
+
+    // MARK: - Display Reconfiguration Callback (Immediate Blackout on Lid Reopen)
+
+    private static let displayReconfigCallback: CGDisplayReconfigurationCallBack = { _, flags, userInfo in
+        guard !flags.contains(.beginConfigurationFlag), let userInfo else { return }
+        let controller = Unmanaged<StealthController>.fromOpaque(userInfo).takeUnretainedValue()
+        DispatchQueue.main.async {
+            if controller.isLocked {
+                HardwareController.shared.enforceDarkness()
+            }
+        }
+    }
+
+    private func registerDisplayReconfigurationCallback() {
+        guard !displayReconfigRegistered else { return }
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        if CGDisplayRegisterReconfigurationCallback(Self.displayReconfigCallback, selfPtr) == .success {
+            displayReconfigRegistered = true
+        }
+    }
+
+    private func unregisterDisplayReconfigurationCallback() {
+        guard displayReconfigRegistered else { return }
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        CGDisplayRemoveReconfigurationCallback(Self.displayReconfigCallback, selfPtr)
+        displayReconfigRegistered = false
     }
 
     // MARK: - CGEventTap
@@ -367,6 +465,7 @@ final class StealthController {
         timer.setEventHandler { [weak self] in
             guard let self, self.isLocked else { return }
             HardwareController.shared.enforceDarkness()
+            ClamshellController.shared.enforcePowerProtect()
             if let tap = self.eventTap, !CGEvent.tapIsEnabled(tap: tap) {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
@@ -410,6 +509,7 @@ final class StealthController {
             remaining = -1
         }
         let secureInput = IsSecureEventInputEnabled()
+        let cs = ClamshellController.shared
         let dict: [String: Any] = [
             "locked": isLocked,
             "mode": mode.rawValue,
@@ -421,6 +521,11 @@ final class StealthController {
             "currentBrightness": Double(String(format: "%.4f", brightness)) ?? Double(brightness),
             "muteSpeakersOption": muteSpeakersPreference,
             "speakersMutedByStealth": hw.isSpeakersMutedByStealth,
+            "clamshellOption": clamshellPreference,
+            "clamshellActive": cs.isActive,
+            "clamshellSudoersReady": cs.isSudoersConfigured,
+            "onACPower": cs.isOnACPower,
+            "virtualDisplayID": Int(cs.virtualDisplayID),
             "remainingTimeoutSeconds": remaining,
             "secureEventInputEnabled": secureInput,
             "pid": Int(getpid())

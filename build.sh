@@ -35,6 +35,7 @@ swiftc \
   -framework ServiceManagement \
   "$SRC_DIR/Localization.swift" \
   "$SRC_DIR/HardwareController.swift" \
+  "$SRC_DIR/ClamshellController.swift" \
   "$SRC_DIR/KeyTranslator.swift" \
   "$SRC_DIR/PasswordVerifier.swift" \
   "$SRC_DIR/HotKeyManager.swift" \

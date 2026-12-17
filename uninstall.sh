@@ -21,6 +21,10 @@ done
 
 rm -f "/tmp/stealth-sleep-$(id -u).sock"
 
+if [[ -f "/etc/sudoers.d/stealth-sleep" ]]; then
+  echo "    Note: Optional clamshell sudoers rule detected at /etc/sudoers.d/stealth-sleep."
+  echo "          Run \`sudo pmset -a disablesleep 0 && sudo rm -f /etc/sudoers.d/stealth-sleep\` to remove it."
+fi
 echo "==> Uninstall complete."
 echo "    Note: If you installed into /Applications/StealthSleep.app, remove it manually."
 echo "    You may also remove StealthSleep from System Settings -> Privacy & Security -> Accessibility."

@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lockItem: NSMenuItem!
     private var darkItem: NSMenuItem!
     private var muteSpeakersItem: NSMenuItem!
+    private var clamshellItem: NSMenuItem!
     private var shortcutItem: NSMenuItem!
     private var launchAtLoginItem: NSMenuItem!
 
@@ -118,12 +119,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(NSMenuItem.separator())
 
         muteSpeakersItem = NSMenuItem(
-            title: L10n.text(en: "Mute Speakers While Locked", ja: "偽装スリープ中はスピーカーをミュート"),
+            title: L10n.text(en: "Mute All Speakers While Locked", ja: "偽装スリープ中は全スピーカーをミュート"),
             action: #selector(toggleMuteSpeakers),
             keyEquivalent: ""
         )
         muteSpeakersItem.target = self
         menu.addItem(muteSpeakersItem)
+
+        clamshellItem = NSMenuItem(
+            title: L10n.text(
+                en: "⚠️ Allow Lid-Closed Mode (AC Only · Heat Warning)",
+                ja: "⚠️ 蓋閉じ稼働を許可（AC電源時限定・放熱注意）"
+            ),
+            action: #selector(toggleClamshell),
+            keyEquivalent: ""
+        )
+        clamshellItem.target = self
+        menu.addItem(clamshellItem)
 
         shortcutItem = NSMenuItem(title: "", action: #selector(openShortcutRecorder), keyEquivalent: "")
         shortcutItem.target = self
@@ -210,6 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
 
         muteSpeakersItem.state = StealthController.shared.muteSpeakersPreference ? .on : .off
+        clamshellItem.state = StealthController.shared.clamshellPreference ? .on : .off
         launchAtLoginItem.state = (SMAppService.mainApp.status == .enabled) ? .on : .off
     }
 
@@ -234,6 +247,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleMuteSpeakers() {
         StealthController.shared.muteSpeakersPreference.toggle()
+        updateMenuUI()
+    }
+
+    @objc private func toggleClamshell() {
+        if StealthController.shared.clamshellPreference {
+            StealthController.shared.clamshellPreference = false
+            updateMenuUI()
+            return
+        }
+
+        // Always show an explicit thermal & safety warning before enabling lid-closed operation
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.text(
+            en: "⚠️ Thermal Warning — Lid-Closed Mode (Advanced)",
+            ja: "⚠️ 放熱に関する注意（蓋閉じ稼働・上級オプション）"
+        )
+
+        let setupReady = ClamshellController.shared.isSudoersConfigured
+        if !setupReady {
+            alert.informativeText = L10n.text(
+                en: """
+                MacBooks (especially fanless MacBook Air) dissipate heat through the keyboard surface. Running heavy workloads with the lid closed can cause higher temperatures and thermal throttling.
+
+                To enable lid-closed operation (AC power only, auto-reverts if unplugged), first run this one-time setup command in Terminal:
+
+                  stealth-sleep clamshell-setup
+
+                Use at your own discretion.
+                """,
+                ja: """
+                MacBook（特にファンレスの MacBook Air）はキーボード面からも放熱しています。蓋を閉じたまま高負荷処理を続けると本体が高温になり、性能低下やバッテリー劣化の原因になる場合があります。
+
+                有効化するには、まずターミナルで以下の初回セットアップ（pmset disablesleep 専用の最小権限設定）を 1 回実行してください：
+
+                  stealth-sleep clamshell-setup
+
+                ※AC 電源接続時のみ有効になり、ケーブルを抜くと自動で通常スリープへ復帰します。放熱リスクをご理解の上、自己責任でご利用ください。
+                """
+            )
+            alert.addButton(withTitle: "OK")
+            _ = alert.runModal()
+            updateMenuUI()
+            return
+        }
+
+        alert.informativeText = L10n.text(
+            en: """
+            MacBooks (especially fanless MacBook Air) dissipate heat through the keyboard surface. Running sustained heavy workloads with the lid closed may increase heat and cause thermal throttling.
+
+            Safety protections built in:
+            • Active ONLY while connected to AC power (battery mode falls back safely to lid-open mode)
+            • Power Protect: unplugging AC immediately restores normal sleep (`disablesleep 0`)
+            • Spawns a virtual display (`CGVirtualDisplay`) so AI screenshots & Computer Use keep working seamlessly
+
+            Enable lid-closed mode at your own risk?
+            """,
+            ja: """
+            MacBook（特にファンレスの MacBook Air）はキーボード面からも放熱しています。蓋を閉じたまま高負荷処理を続けると、発熱増加やサーマルスロットリングが起きる可能性があります。
+
+            組み込みの安全装置：
+            ・AC 電源接続時のみ有効（バッテリー駆動時は安全のため通常の蓋オープン動作になります）
+            ・Power Protect：電源ケーブルを抜いた瞬間に自動で通常スリープ許可へ戻します
+            ・裏に仮想ディスプレイ（CGVirtualDisplay）を生成し、蓋を閉じても AI のスクショ＆操作を維持します
+
+            放熱リスクを理解した上で、自己責任で蓋閉じ稼働を有効にしますか？
+            """
+        )
+        alert.addButton(withTitle: L10n.text(en: "I Understand, Enable", ja: "理解して有効にする"))
+        alert.addButton(withTitle: L10n.text(en: "Cancel", ja: "キャンセル"))
+
+        if alert.runModal() == .alertFirstButtonReturn {
+            StealthController.shared.clamshellPreference = true
+        }
         updateMenuUI()
     }
 
@@ -280,8 +368,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @discardableResult
-    private func triggerLock(timeoutSeconds: Int?, muteOverride: Bool? = nil, fromUI: Bool) -> LockResult {
-        let result = StealthController.shared.lock(timeoutSeconds: timeoutSeconds, muteOverride: muteOverride)
+    private func triggerLock(timeoutSeconds: Int?, muteOverride: Bool? = nil, clamshellOverride: Bool? = nil, fromUI: Bool) -> LockResult {
+        let result = StealthController.shared.lock(
+            timeoutSeconds: timeoutSeconds,
+            muteOverride: muteOverride,
+            clamshellOverride: clamshellOverride
+        )
         if fromUI {
             switch result {
             case .failedAccessibility:
@@ -301,6 +393,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         en: "Could not control built-in display brightness on this Mac. Aborted safely.",
                         ja: "内蔵ディスプレイの輝度制御に失敗したため、偽装スリープを中止しました。"
                     )
+                )
+            case .failedClamshell(let reason):
+                showErrorAlert(
+                    title: L10n.text(en: "Could Not Enable Lid-Closed Mode", ja: "蓋閉じモードを開始できませんでした"),
+                    message: reason
                 )
             case .locked, .alreadyLocked:
                 break
@@ -343,21 +440,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - IPC Command Handler
 
-    private func parseOptions(_ args: [String]) -> (timeout: Int?, muteOverride: Bool?) {
+    private func parseOptions(_ args: [String]) -> (timeout: Int?, muteOverride: Bool?, clamshellOverride: Bool?) {
         var timeout: Int? = nil
         var muteOverride: Bool? = nil
+        var clamshellOverride: Bool? = nil
         for arg in args {
             if arg == "mute=true" {
                 muteOverride = true
             } else if arg == "mute=false" {
                 muteOverride = false
+            } else if arg == "clamshell=true" {
+                clamshellOverride = true
+            } else if arg == "clamshell=false" {
+                clamshellOverride = false
             } else if arg.hasPrefix("timeout="), let sec = Int(arg.dropFirst("timeout=".count)) {
                 timeout = sec
             } else if let sec = Int(arg) {
                 timeout = sec
             }
         }
-        return (timeout, muteOverride)
+        return (timeout, muteOverride, clamshellOverride)
     }
 
     private func handleIPCCommand(_ raw: String) -> String {
@@ -368,10 +470,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch cmd {
         case "lock":
             let opts = parseOptions(optionArgs)
-            let res = triggerLock(timeoutSeconds: opts.timeout, muteOverride: opts.muteOverride, fromUI: false)
+            let res = triggerLock(
+                timeoutSeconds: opts.timeout,
+                muteOverride: opts.muteOverride,
+                clamshellOverride: opts.clamshellOverride,
+                fromUI: false
+            )
             switch res {
-            case .locked(let sec):
-                return sec != nil ? "ok:locked:timeout=\(sec!)" : "ok:locked"
+            case .locked(let sec, let clamshellActive):
+                var suffix = clamshellActive ? ":clamshell" : ""
+                if let sec { suffix += ":timeout=\(sec)" }
+                return "ok:locked\(suffix)"
             case .alreadyLocked:
                 return "ok:already_locked"
             case .failedAccessibility:
@@ -381,16 +490,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return "error:event_tap_failed"
             case .failedBrightnessAPI:
                 return "error:brightness_api_failed"
+            case .failedClamshell(let reason):
+                return "error:clamshell:\(reason)"
             }
 
         case "dark":
             let opts = parseOptions(optionArgs)
-            let res = StealthController.shared.engageDarkOnly(timeoutSeconds: opts.timeout, muteOverride: opts.muteOverride)
+            let res = StealthController.shared.engageDarkOnly(
+                timeoutSeconds: opts.timeout,
+                muteOverride: opts.muteOverride,
+                clamshellOverride: opts.clamshellOverride
+            )
             switch res {
-            case .locked(let sec):
-                return sec != nil ? "ok:dark_only:timeout=\(sec!)" : "ok:dark_only"
+            case .locked(let sec, let clamshellActive):
+                var suffix = clamshellActive ? ":clamshell" : ""
+                if let sec { suffix += ":timeout=\(sec)" }
+                return "ok:dark_only\(suffix)"
             case .alreadyLocked:
                 return "ok:already_locked"
+            case .failedClamshell(let reason):
+                return "error:clamshell:\(reason)"
             default:
                 return "error:brightness_api_failed"
             }
