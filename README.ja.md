@@ -1,12 +1,23 @@
-# StealthSleep
+<p align="center">
+  <img src="Resources/icon.png" width="128" height="128" alt="StealthSleep icon" />
+</p>
 
-**AI のスクショ認識・マウス／キーボード操作・自律作業を一切邪魔しない、macOS 向け「偽装スリープ」ツール。画面は完全消灯＆（任意で）スピーカーも無音化、絶対にスリープせず、あなたの Mac ログインパスワードを入れるまで解除されません。**
+<h1 align="center">StealthSleep</h1>
 
-[![macOS](https://img.shields.io/badge/macOS-14%2B%20(Apple%20Silicon%20%26%20Intel)-black?logo=apple)](https://www.apple.com/macos/)
-[![Swift](https://img.shields.io/badge/Swift-Native%20Zero--Dep-F05138?logo=swift&logoColor=white)](https://swift.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <strong>AI のスクショ認識・マウス／キーボード操作・自律作業を一切邪魔しない、macOS 向け「偽装スリープ」ツール。</strong><br />
+  画面は完全消灯＆（任意で）スピーカーも無音化、絶対にスリープせず、あなたの Mac ログインパスワードを入れるまで解除されません。
+</p>
 
-**[English (README.md)](README.md)** | 日本語
+<p align="center">
+  <a href="https://www.apple.com/macos/"><img src="https://img.shields.io/badge/macOS-14%2B%20(Apple%20Silicon%20%26%20Intel)-black?logo=apple" alt="macOS 14+" /></a>
+  <a href="https://swift.org/"><img src="https://img.shields.io/badge/Swift-Native%20Zero--Dep-F05138?logo=swift&logoColor=white" alt="Swift Native" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
+</p>
+
+<p align="center">
+  <a href="README.md"><strong>English (README.md)</strong></a> | 日本語
+</p>
 
 ---
 

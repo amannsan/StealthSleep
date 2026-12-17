@@ -46,6 +46,7 @@ swiftc \
   -o "$BIN_PATH"
 
 cp "$SCRIPT_DIR/Resources/Info.plist" "$APP_DIR/Contents/Info.plist"
+cp "$SCRIPT_DIR/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 
 echo "==> Code signing app bundle ($BUNDLE_ID)..."
 codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP_DIR"

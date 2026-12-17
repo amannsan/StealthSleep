@@ -1,12 +1,22 @@
-# StealthSleep
+<p align="center">
+  <img src="Resources/icon.png" width="128" height="128" alt="StealthSleep icon" />
+</p>
 
-**Zero-interference Fake Sleep for macOS AI Computer Use — let your AI agents take crisp full-resolution screenshots, move the mouse, click, and type uninterrupted, while your Mac looks pitch-black, stays silent (optional), never sleeps, and unlocks only with your macOS login password.**
+<h1 align="center">StealthSleep</h1>
 
-[![macOS](https://img.shields.io/badge/macOS-14%2B%20(Apple%20Silicon%20%26%20Intel)-black?logo=apple)](https://www.apple.com/macos/)
-[![Swift](https://img.shields.io/badge/Swift-Native%20Zero--Dep-F05138?logo=swift&logoColor=white)](https://swift.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <strong>Zero-interference Fake Sleep for macOS AI Computer Use</strong> — let your AI agents take crisp full-resolution screenshots, move the mouse, click, and type uninterrupted, while your Mac looks pitch-black, stays silent (optional), never sleeps, and unlocks only with your macOS login password.
+</p>
 
-English | **[日本語 (README.ja.md)](README.ja.md)**
+<p align="center">
+  <a href="https://www.apple.com/macos/"><img src="https://img.shields.io/badge/macOS-14%2B%20(Apple%20Silicon%20%26%20Intel)-black?logo=apple" alt="macOS 14+" /></a>
+  <a href="https://swift.org/"><img src="https://img.shields.io/badge/Swift-Native%20Zero--Dep-F05138?logo=swift&logoColor=white" alt="Swift Native" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
+</p>
+
+<p align="center">
+  English | <a href="README.ja.md"><strong>日本語 (README.ja.md)</strong></a>
+</p>
 
 ---
 
