@@ -1,0 +1,20 @@
+name: macOS Build & Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Make scripts executable
+        run: chmod +x build.sh uninstall.sh Tests/run_tests.sh
+
+      - name: Run build & unit tests
+        run: ./Tests/run_tests.sh
