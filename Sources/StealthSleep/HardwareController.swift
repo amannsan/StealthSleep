@@ -1,4 +1,5 @@
 import Foundation
+import CoreAudio
 import CoreGraphics
 import IOKit
 import IOKit.graphics
@@ -6,7 +7,8 @@ import IOKit.pwr_mgt
 import ObjectiveC
 
 /// Controls built-in display backlight (Apple Silicon DisplayServices + Intel IOKit fallback),
-/// ambient light auto-brightness, keyboard backlight, and IOKit sleep assertions.
+/// ambient light auto-brightness, keyboard backlight, optional CoreAudio speaker mute,
+/// and IOKit sleep assertions.
 final class HardwareController {
     static let shared = HardwareController()
 
@@ -32,11 +34,20 @@ final class HardwareController {
     private var savedKeyboardBrightness: Float?
     private var savedKeyboardAutoBrightness: Bool?
 
-    // IOKit sleep prevention assertions
+    // CoreAudio speaker mute state
+    private var muteEnforcementActive = false
+    private var savedAudioDeviceID: AudioDeviceID?
+    private var savedAudioWasMuted: Bool?
+
+    // IOKit sleep prevention assertions (3-layer anti-sleep & anti-auto-lock)
     private var displaySleepAssertionID: IOPMAssertionID = 0
     private var systemSleepAssertionID: IOPMAssertionID = 0
+    private var userActivityAssertionID: IOPMAssertionID = 0
     private var hasDisplayAssertion = false
     private var hasSystemAssertion = false
+    private var hasUserActivityAssertion = false
+    private var lastUserActivityHeartbeat: Date?
+    private let userActivityHeartbeatInterval: TimeInterval = 30.0
 
     private let minRestoreBrightness: Float = 0.40
 
@@ -250,6 +261,94 @@ final class HardwareController {
         _ = fn(client, sel, enabled, keyboardID)
     }
 
+    // MARK: - Speaker Mute (CoreAudio)
+
+    private func defaultOutputAudioDeviceID() -> AudioDeviceID? {
+        var deviceID = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &addr,
+            0,
+            nil,
+            &size,
+            &deviceID
+        )
+        return (status == noErr && deviceID != 0) ? deviceID : nil
+    }
+
+    private func muteAddress(for element: AudioObjectPropertyElement) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyMute,
+            mScope: kAudioObjectPropertyScopeOutput,
+            mElement: element
+        )
+    }
+
+    private func supportedMuteElements(for deviceID: AudioDeviceID) -> [AudioObjectPropertyElement] {
+        var mainAddr = muteAddress(for: kAudioObjectPropertyElementMain)
+        if AudioObjectHasProperty(deviceID, &mainAddr) {
+            var settable: DarwinBoolean = false
+            if AudioObjectIsPropertySettable(deviceID, &mainAddr, &settable) == noErr, settable.boolValue {
+                return [kAudioObjectPropertyElementMain]
+            }
+        }
+        // Fallback to stereo left/right channels if master channel mute is unsupported
+        var channels: [AudioObjectPropertyElement] = []
+        for ch: UInt32 in [1, 2] {
+            var chAddr = muteAddress(for: ch)
+            if AudioObjectHasProperty(deviceID, &chAddr) {
+                var settable: DarwinBoolean = false
+                if AudioObjectIsPropertySettable(deviceID, &chAddr, &settable) == noErr, settable.boolValue {
+                    channels.append(ch)
+                }
+            }
+        }
+        return channels
+    }
+
+    var isAudioMuteAvailable: Bool {
+        guard let deviceID = defaultOutputAudioDeviceID() else { return false }
+        return !supportedMuteElements(for: deviceID).isEmpty
+    }
+
+    func getAudioMuted(deviceID: AudioDeviceID? = nil) -> Bool? {
+        guard let dev = deviceID ?? defaultOutputAudioDeviceID() else { return nil }
+        let elements = supportedMuteElements(for: dev)
+        guard let first = elements.first else { return nil }
+        var addr = muteAddress(for: first)
+        var muted: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let status = AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &muted)
+        return status == noErr ? (muted != 0) : nil
+    }
+
+    @discardableResult
+    private func setAudioMuted(_ muted: Bool, deviceID: AudioDeviceID? = nil) -> Bool {
+        guard let dev = deviceID ?? defaultOutputAudioDeviceID() else { return false }
+        let elements = supportedMuteElements(for: dev)
+        guard !elements.isEmpty else { return false }
+        var value: UInt32 = muted ? 1 : 0
+        let size = UInt32(MemoryLayout<UInt32>.size)
+        var anySet = false
+        for el in elements {
+            var addr = muteAddress(for: el)
+            if AudioObjectSetPropertyData(dev, &addr, 0, nil, size, &value) == noErr {
+                anySet = true
+            }
+        }
+        return anySet
+    }
+
+    var isSpeakersMutedByStealth: Bool {
+        return muteEnforcementActive
+    }
+
     // MARK: - Sleep Prevention (IOKit IOPMAssertion)
 
     private func acquireSleepAssertions() {
@@ -272,6 +371,25 @@ final class HardwareController {
             )
             hasSystemAssertion = (ret == kIOReturnSuccess)
         }
+        declareUserActivityHeartbeat(force: true)
+    }
+
+    /// Periodically resets macOS kernel idle timers so display sleep, screen savers,
+    /// and idle-triggered OS Lock Screen can never engage during long unattended runs.
+    private func declareUserActivityHeartbeat(force: Bool = false) {
+        let now = Date()
+        if !force, let last = lastUserActivityHeartbeat, now.timeIntervalSince(last) < userActivityHeartbeatInterval {
+            return
+        }
+        let ret = IOPMAssertionDeclareUserActivity(
+            "StealthSleep anti-sleep & anti-lock heartbeat" as CFString,
+            kIOPMUserActiveLocal,
+            &userActivityAssertionID
+        )
+        if ret == kIOReturnSuccess {
+            hasUserActivityAssertion = true
+            lastUserActivityHeartbeat = now
+        }
     }
 
     private func releaseSleepAssertions() {
@@ -285,6 +403,12 @@ final class HardwareController {
             systemSleepAssertionID = 0
             hasSystemAssertion = false
         }
+        if hasUserActivityAssertion {
+            IOPMAssertionRelease(userActivityAssertionID)
+            userActivityAssertionID = 0
+            hasUserActivityAssertion = false
+        }
+        lastUserActivityHeartbeat = nil
     }
 
     var sleepAssertionsActive: Bool {
@@ -293,7 +417,7 @@ final class HardwareController {
 
     // MARK: - Engage / Enforce / Restore
 
-    func engageStealth() -> Bool {
+    func engageStealth(muteSpeakers: Bool) -> Bool {
         guard isBrightnessAPIAvailable else { return false }
 
         acquireSleepAssertions()
@@ -330,10 +454,23 @@ final class HardwareController {
             setKeyboardBrightness(0.0)
         }
 
+        // Optionally mute speakers and save previous mute state for clean restoration
+        if muteSpeakers, let dev = defaultOutputAudioDeviceID() {
+            savedAudioDeviceID = dev
+            savedAudioWasMuted = getAudioMuted(deviceID: dev)
+            if setAudioMuted(true, deviceID: dev) {
+                muteEnforcementActive = true
+            }
+        } else {
+            muteEnforcementActive = false
+            savedAudioDeviceID = nil
+            savedAudioWasMuted = nil
+        }
+
         return true
     }
 
-    /// Watchdog called periodically while locked to keep display & keyboard completely dark.
+    /// Watchdog called periodically while locked to keep display, keyboard, and optional mute enforced.
     func enforceDarkness() {
         for state in savedDisplayStates {
             if getAmbientLightCompensation(state.id) == true {
@@ -346,6 +483,12 @@ final class HardwareController {
         if isKeyboardBacklightAvailable, let kb = getKeyboardBrightness(), kb > 0.001 {
             setKeyboardBrightness(0.0)
         }
+        if muteEnforcementActive {
+            if let currentMuted = getAudioMuted(), !currentMuted {
+                _ = setAudioMuted(true)
+            }
+        }
+        declareUserActivityHeartbeat()
     }
 
     func restore() {
@@ -368,6 +511,15 @@ final class HardwareController {
         if let kbVal = savedKeyboardBrightness {
             setKeyboardBrightness(kbVal)
             savedKeyboardBrightness = nil
+        }
+
+        if muteEnforcementActive {
+            if let wasMuted = savedAudioWasMuted, let dev = savedAudioDeviceID {
+                _ = setAudioMuted(wasMuted, deviceID: dev)
+            }
+            muteEnforcementActive = false
+            savedAudioDeviceID = nil
+            savedAudioWasMuted = nil
         }
 
         releaseSleepAssertions()

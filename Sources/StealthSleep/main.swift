@@ -2,18 +2,20 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-private let appVersion = "1.0.0"
+private let appVersion = "1.1.0"
 
 private func printUsage() {
     print("""
-    StealthSleep \(appVersion) - Fake Sleep for macOS while AI Computer Use stays awake
+    StealthSleep \(appVersion) - Zero-interference Fake Sleep for macOS AI Computer Use
 
     Usage:
-      stealth-sleep lock [--timeout <sec>]  Start password-protected fake sleep
-      stealth-sleep dark [--timeout <sec>]  Darken screen & prevent sleep without Accessibility
-      stealth-sleep unlock                  Immediately unlock & restore brightness (SSH/CLI safe)
-      stealth-sleep status                  Print current state, permissions, and brightness as JSON
-      stealth-sleep doctor                  Check display API, permissions, and app configuration
+      stealth-sleep lock [--mute|--no-mute] [--timeout <sec>]
+                                            Start password-protected fake sleep
+      stealth-sleep dark [--mute|--no-mute] [--timeout <sec>]
+                                            Darken screen & prevent sleep without Accessibility
+      stealth-sleep unlock                  Immediately unlock & restore brightness/audio (SSH safe)
+      stealth-sleep status                  Print current state, permissions, brightness & mute as JSON
+      stealth-sleep doctor                  Check display API, audio mute API, and permissions
       stealth-sleep start                   Launch the menu bar app
       stealth-sleep quit                    Safely unlock and quit the menu bar app
       stealth-sleep --version               Print version
@@ -125,6 +127,7 @@ private func runDoctor() -> Int32 {
         print("Auto-Brightness:       \(a ? "Enabled (auto-paused while locked)" : "Disabled")")
     }
     print("Keyboard Backlight:    \(hw.isKeyboardBacklightAvailable ? "Supported" : "Not detected (skipped safely)")")
+    print("Speaker Mute (Audio):  \(hw.isAudioMuteAvailable ? "Supported (CoreAudio)" : "Unavailable")")
     print("Screen Recording:      \(screenCaptureOK ? "Granted (ready for Computer Use)" : "Not granted for current terminal")")
 
     if let trusted = appAccessibilityTrusted {
@@ -149,13 +152,36 @@ private func runDoctor() -> Int32 {
     return hw.isBrightnessAPIAvailable ? 0 : 1
 }
 
-private func parseTimeout(from args: [String]) -> Int? {
-    if args.count >= 3 && (args[1] == "--timeout" || args[1] == "-t") {
-        return Int(args[2])
-    } else if args.count >= 2, let sec = Int(args[1]) {
-        return sec
+private func parseLockCLIOptions(from args: [String]) -> (timeout: Int?, muteOverride: Bool?) {
+    var timeout: Int? = nil
+    var muteOverride: Bool? = nil
+    var i = 1
+    while i < args.count {
+        let a = args[i]
+        if a == "--mute" || a == "-m" {
+            muteOverride = true
+        } else if a == "--no-mute" {
+            muteOverride = false
+        } else if (a == "--timeout" || a == "-t"), i + 1 < args.count, let sec = Int(args[i + 1]) {
+            timeout = sec
+            i += 1
+        } else if let sec = Int(a) {
+            timeout = sec
+        }
+        i += 1
     }
-    return nil
+    return (timeout, muteOverride)
+}
+
+private func buildIPCCommand(_ base: String, timeout: Int?, muteOverride: Bool?) -> String {
+    var parts = [base]
+    if let sec = timeout {
+        parts.append("timeout=\(sec)")
+    }
+    if let mute = muteOverride {
+        parts.append("mute=\(mute ? "true" : "false")")
+    }
+    return parts.joined(separator: " ")
 }
 
 private func runCLI(args: [String]) -> Int32 {
@@ -183,19 +209,19 @@ private func runCLI(args: [String]) -> Int32 {
         }
 
     case "lock":
-        let timeout = parseTimeout(from: args)
+        let opts = parseLockCLIOptions(from: args)
         guard ensureAppRunning() else {
             return 1
         }
 
-        let ipcCmd = timeout != nil ? "lock \(timeout!)" : "lock"
+        let ipcCmd = buildIPCCommand("lock", timeout: opts.timeout, muteOverride: opts.muteOverride)
         guard let reply = SocketBridge.sendCommand(ipcCmd) else {
             fputs("Error: Could not communicate with StealthSleep app.\n", stderr)
             return 1
         }
 
         if reply.hasPrefix("ok:locked") {
-            if let sec = timeout {
+            if let sec = opts.timeout {
                 print("StealthSleep engaged (auto-restore in \(sec)s, or type macOS login password + Return).")
             } else {
                 print("StealthSleep engaged (type macOS login password + Return to unlock).")
@@ -222,19 +248,19 @@ private func runCLI(args: [String]) -> Int32 {
         }
 
     case "dark":
-        let timeout = parseTimeout(from: args)
+        let opts = parseLockCLIOptions(from: args)
         guard ensureAppRunning() else {
             return 1
         }
 
-        let ipcCmd = timeout != nil ? "dark \(timeout!)" : "dark"
+        let ipcCmd = buildIPCCommand("dark", timeout: opts.timeout, muteOverride: opts.muteOverride)
         guard let reply = SocketBridge.sendCommand(ipcCmd) else {
             fputs("Error: Could not communicate with StealthSleep app.\n", stderr)
             return 1
         }
 
         if reply.hasPrefix("ok:dark_only") {
-            if let sec = timeout {
+            if let sec = opts.timeout {
                 print("Dark-only stealth mode engaged (auto-restore in \(sec)s, or press ⌃⌥U / `stealth-sleep unlock`).")
             } else {
                 print("Dark-only stealth mode engaged (press ⌃⌥U or run `stealth-sleep unlock` to restore).")

@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var permissionItem: NSMenuItem!
     private var lockItem: NSMenuItem!
     private var darkItem: NSMenuItem!
+    private var muteSpeakersItem: NSMenuItem!
     private var shortcutItem: NSMenuItem!
     private var launchAtLoginItem: NSMenuItem!
 
@@ -116,6 +117,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
+        muteSpeakersItem = NSMenuItem(
+            title: L10n.text(en: "Mute Speakers While Locked", ja: "偽装スリープ中はスピーカーをミュート"),
+            action: #selector(toggleMuteSpeakers),
+            keyEquivalent: ""
+        )
+        muteSpeakersItem.target = self
+        menu.addItem(muteSpeakersItem)
+
         shortcutItem = NSMenuItem(title: "", action: #selector(openShortcutRecorder), keyEquivalent: "")
         shortcutItem.target = self
         menu.addItem(shortcutItem)
@@ -200,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ja: "ショートカット設定... [\(shortcut.displayString)]"
         )
 
+        muteSpeakersItem.state = StealthController.shared.muteSpeakersPreference ? .on : .off
         launchAtLoginItem.state = (SMAppService.mainApp.status == .enabled) ? .on : .off
     }
 
@@ -220,6 +230,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 )
             )
         }
+    }
+
+    @objc private func toggleMuteSpeakers() {
+        StealthController.shared.muteSpeakersPreference.toggle()
+        updateMenuUI()
     }
 
     @objc private func openShortcutRecorder() {
@@ -265,8 +280,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @discardableResult
-    private func triggerLock(timeoutSeconds: Int?, fromUI: Bool) -> LockResult {
-        let result = StealthController.shared.lock(timeoutSeconds: timeoutSeconds)
+    private func triggerLock(timeoutSeconds: Int?, muteOverride: Bool? = nil, fromUI: Bool) -> LockResult {
+        let result = StealthController.shared.lock(timeoutSeconds: timeoutSeconds, muteOverride: muteOverride)
         if fromUI {
             switch result {
             case .failedAccessibility:
@@ -328,14 +343,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - IPC Command Handler
 
+    private func parseOptions(_ args: [String]) -> (timeout: Int?, muteOverride: Bool?) {
+        var timeout: Int? = nil
+        var muteOverride: Bool? = nil
+        for arg in args {
+            if arg == "mute=true" {
+                muteOverride = true
+            } else if arg == "mute=false" {
+                muteOverride = false
+            } else if arg.hasPrefix("timeout="), let sec = Int(arg.dropFirst("timeout=".count)) {
+                timeout = sec
+            } else if let sec = Int(arg) {
+                timeout = sec
+            }
+        }
+        return (timeout, muteOverride)
+    }
+
     private func handleIPCCommand(_ raw: String) -> String {
         let parts = raw.split(separator: " ").map(String.init)
         guard let cmd = parts.first else { return "error:empty_command" }
+        let optionArgs = Array(parts.dropFirst())
 
         switch cmd {
         case "lock":
-            let timeout = parts.count >= 2 ? Int(parts[1]) : nil
-            let res = triggerLock(timeoutSeconds: timeout, fromUI: false)
+            let opts = parseOptions(optionArgs)
+            let res = triggerLock(timeoutSeconds: opts.timeout, muteOverride: opts.muteOverride, fromUI: false)
             switch res {
             case .locked(let sec):
                 return sec != nil ? "ok:locked:timeout=\(sec!)" : "ok:locked"
@@ -351,8 +384,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
 
         case "dark":
-            let timeout = parts.count >= 2 ? Int(parts[1]) : nil
-            let res = StealthController.shared.engageDarkOnly(timeoutSeconds: timeout)
+            let opts = parseOptions(optionArgs)
+            let res = StealthController.shared.engageDarkOnly(timeoutSeconds: opts.timeout, muteOverride: opts.muteOverride)
             switch res {
             case .locked(let sec):
                 return sec != nil ? "ok:dark_only:timeout=\(sec!)" : "ok:dark_only"

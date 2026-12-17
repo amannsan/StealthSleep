@@ -43,6 +43,12 @@ final class StealthController {
     private let maxBufferLength = 128
     private let bufferIdleResetSeconds: TimeInterval = 20.0
     private let verifyQueue = DispatchQueue(label: "io.github.amannsan.StealthSleep.verify", qos: .userInteractive)
+    private static let mutePrefKey = "StealthSleep.audio.muteWhileLocked"
+
+    var muteSpeakersPreference: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.mutePrefKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.mutePrefKey) }
+    }
 
     private init() {
         // Pre-warm KeyTranslator on main thread
@@ -62,7 +68,7 @@ final class StealthController {
     // MARK: - Lock / Dark / Unlock
 
     @discardableResult
-    func lock(timeoutSeconds: Int? = nil) -> LockResult {
+    func lock(timeoutSeconds: Int? = nil, muteOverride: Bool? = nil) -> LockResult {
         assert(Thread.isMainThread, "StealthController.lock must be called on main thread")
 
         if isLocked {
@@ -82,7 +88,8 @@ final class StealthController {
             return .failedEventTap
         }
 
-        guard HardwareController.shared.engageStealth() else {
+        let shouldMute = muteOverride ?? muteSpeakersPreference
+        guard HardwareController.shared.engageStealth(muteSpeakers: shouldMute) else {
             removeEventTap()
             return .failedBrightnessAPI
         }
@@ -110,7 +117,7 @@ final class StealthController {
     /// AI screen capture and Computer Use continue working at 100%.
     /// Unlock via `stealth-sleep unlock` or `Control + Option + Command + U`.
     @discardableResult
-    func engageDarkOnly(timeoutSeconds: Int? = nil) -> LockResult {
+    func engageDarkOnly(timeoutSeconds: Int? = nil, muteOverride: Bool? = nil) -> LockResult {
         assert(Thread.isMainThread, "StealthController.engageDarkOnly must be called on main thread")
 
         if isLocked {
@@ -121,7 +128,8 @@ final class StealthController {
             return .failedBrightnessAPI
         }
 
-        guard HardwareController.shared.engageStealth() else {
+        let shouldMute = muteOverride ?? muteSpeakersPreference
+        guard HardwareController.shared.engageStealth(muteSpeakers: shouldMute) else {
             return .failedBrightnessAPI
         }
 
@@ -405,6 +413,8 @@ final class StealthController {
             "builtinDisplayID": Int(displayID),
             "externalDisplayCount": hw.externalDisplayCount,
             "currentBrightness": Double(String(format: "%.4f", brightness)) ?? Double(brightness),
+            "muteSpeakersOption": muteSpeakersPreference,
+            "speakersMutedByStealth": hw.isSpeakersMutedByStealth,
             "remainingTimeoutSeconds": remaining,
             "secureEventInputEnabled": secureInput,
             "pid": Int(getpid())

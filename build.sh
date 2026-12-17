@@ -27,6 +27,7 @@ swiftc \
   -O \
   -framework AppKit \
   -framework Carbon \
+  -framework CoreAudio \
   -framework CoreGraphics \
   -framework ApplicationServices \
   -framework IOKit \
