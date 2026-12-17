@@ -357,7 +357,13 @@ final class StealthController {
     private func startWatchdog() {
         stopWatchdog()
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + 0.25, repeating: 0.25)
+        // In fullLock, physical brightness keys are already blocked by CGEventTap, so 1.0s with timer coalescing
+        // keeps CPU usage near 0.0%. In darkOnly, poll at 0.25s to immediately snap brightness back if keys are pressed.
+        if mode == .fullLock {
+            timer.schedule(deadline: .now() + 1.0, repeating: 1.0, leeway: .milliseconds(200))
+        } else {
+            timer.schedule(deadline: .now() + 0.25, repeating: 0.25, leeway: .milliseconds(50))
+        }
         timer.setEventHandler { [weak self] in
             guard let self, self.isLocked else { return }
             HardwareController.shared.enforceDarkness()

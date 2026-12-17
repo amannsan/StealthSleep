@@ -34,10 +34,10 @@ final class HardwareController {
     private var savedKeyboardBrightness: Float?
     private var savedKeyboardAutoBrightness: Bool?
 
-    // CoreAudio speaker mute state
+    // CoreAudio multi-device speaker mute state (covers DefaultOutput, DefaultSystemOutput & all outputs)
     private var muteEnforcementActive = false
-    private var savedAudioDeviceID: AudioDeviceID?
-    private var savedAudioWasMuted: Bool?
+    private var savedAudioMuteStates: [AudioDeviceID: Bool] = [:]
+    private var lastFullAudioScanAt: Date?
 
     // IOKit sleep prevention assertions (3-layer anti-sleep & anti-auto-lock)
     private var displaySleepAssertionID: IOPMAssertionID = 0
@@ -261,13 +261,13 @@ final class HardwareController {
         _ = fn(client, sel, enabled, keyboardID)
     }
 
-    // MARK: - Speaker Mute (CoreAudio)
+    // MARK: - Speaker Mute (CoreAudio — All Output Devices incl. System Alert Output)
 
-    private func defaultOutputAudioDeviceID() -> AudioDeviceID? {
+    private func audioDeviceID(for selector: AudioObjectPropertySelector) -> AudioDeviceID? {
         var deviceID = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var addr = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
@@ -280,6 +280,54 @@ final class HardwareController {
             &deviceID
         )
         return (status == noErr && deviceID != 0) ? deviceID : nil
+    }
+
+    private func defaultOutputAudioDeviceID() -> AudioDeviceID? {
+        audioDeviceID(for: kAudioHardwarePropertyDefaultOutputDevice)
+    }
+
+    private func defaultSystemOutputAudioDeviceID() -> AudioDeviceID? {
+        audioDeviceID(for: kAudioHardwarePropertyDefaultSystemOutputDevice)
+    }
+
+    private func hasOutputStreams(_ deviceID: AudioDeviceID) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioObjectPropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        let status = AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size)
+        return status == noErr && size > 0
+    }
+
+    func allOutputAudioDeviceIDs() -> [AudioDeviceID] {
+        var result = Set<AudioDeviceID>()
+
+        if let def = defaultOutputAudioDeviceID() {
+            result.insert(def)
+        }
+        if let sysDef = defaultSystemOutputAudioDeviceID() {
+            result.insert(sysDef)
+        }
+
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        if AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr,
+           size > 0 {
+            let count = Int(size) / MemoryLayout<AudioDeviceID>.size
+            var devices = [AudioDeviceID](repeating: 0, count: count)
+            if AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &devices) == noErr {
+                for dev in devices where dev != 0 && hasOutputStreams(dev) {
+                    result.insert(dev)
+                }
+            }
+        }
+        return Array(result)
     }
 
     private func muteAddress(for element: AudioObjectPropertyElement) -> AudioObjectPropertyAddress {
@@ -312,37 +360,56 @@ final class HardwareController {
         return channels
     }
 
-    var isAudioMuteAvailable: Bool {
-        guard let deviceID = defaultOutputAudioDeviceID() else { return false }
-        return !supportedMuteElements(for: deviceID).isEmpty
+    var muteableOutputDeviceCount: Int {
+        allOutputAudioDeviceIDs().filter { !supportedMuteElements(for: $0).isEmpty }.count
     }
 
-    func getAudioMuted(deviceID: AudioDeviceID? = nil) -> Bool? {
-        guard let dev = deviceID ?? defaultOutputAudioDeviceID() else { return nil }
-        let elements = supportedMuteElements(for: dev)
+    var isAudioMuteAvailable: Bool {
+        muteableOutputDeviceCount > 0
+    }
+
+    func getAudioMuted(deviceID: AudioDeviceID) -> Bool? {
+        let elements = supportedMuteElements(for: deviceID)
         guard let first = elements.first else { return nil }
         var addr = muteAddress(for: first)
         var muted: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
-        let status = AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &muted)
+        let status = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &muted)
         return status == noErr ? (muted != 0) : nil
     }
 
     @discardableResult
-    private func setAudioMuted(_ muted: Bool, deviceID: AudioDeviceID? = nil) -> Bool {
-        guard let dev = deviceID ?? defaultOutputAudioDeviceID() else { return false }
-        let elements = supportedMuteElements(for: dev)
+    private func setAudioMuted(_ muted: Bool, deviceID: AudioDeviceID) -> Bool {
+        let elements = supportedMuteElements(for: deviceID)
         guard !elements.isEmpty else { return false }
         var value: UInt32 = muted ? 1 : 0
         let size = UInt32(MemoryLayout<UInt32>.size)
         var anySet = false
         for el in elements {
             var addr = muteAddress(for: el)
-            if AudioObjectSetPropertyData(dev, &addr, 0, nil, size, &value) == noErr {
+            if AudioObjectSetPropertyData(deviceID, &addr, 0, nil, size, &value) == noErr {
                 anySet = true
             }
         }
         return anySet
+    }
+
+    private func muteAndTrackDevices(_ deviceIDs: [AudioDeviceID]) -> Bool {
+        var anyMuted = false
+        for dev in deviceIDs {
+            guard !supportedMuteElements(for: dev).isEmpty else { continue }
+            if savedAudioMuteStates[dev] == nil {
+                savedAudioMuteStates[dev] = getAudioMuted(deviceID: dev) ?? false
+            }
+            if getAudioMuted(deviceID: dev) != true {
+                if setAudioMuted(true, deviceID: dev) {
+                    anyMuted = true
+                }
+            } else {
+                anyMuted = true
+            }
+        }
+        return anyMuted
     }
 
     var isSpeakersMutedByStealth: Bool {
@@ -454,17 +521,13 @@ final class HardwareController {
             setKeyboardBrightness(0.0)
         }
 
-        // Optionally mute speakers and save previous mute state for clean restoration
-        if muteSpeakers, let dev = defaultOutputAudioDeviceID() {
-            savedAudioDeviceID = dev
-            savedAudioWasMuted = getAudioMuted(deviceID: dev)
-            if setAudioMuted(true, deviceID: dev) {
-                muteEnforcementActive = true
-            }
+        // Optionally mute ALL audio output devices (including DefaultSystemOutput for alert chimes)
+        savedAudioMuteStates.removeAll()
+        lastFullAudioScanAt = Date()
+        if muteSpeakers {
+            muteEnforcementActive = muteAndTrackDevices(allOutputAudioDeviceIDs())
         } else {
             muteEnforcementActive = false
-            savedAudioDeviceID = nil
-            savedAudioWasMuted = nil
         }
 
         return true
@@ -484,8 +547,17 @@ final class HardwareController {
             setKeyboardBrightness(0.0)
         }
         if muteEnforcementActive {
-            if let currentMuted = getAudioMuted(), !currentMuted {
-                _ = setAudioMuted(true)
+            let now = Date()
+            if lastFullAudioScanAt == nil || now.timeIntervalSince(lastFullAudioScanAt!) >= 2.0 {
+                // Every ~2 seconds, also catch newly connected audio output devices
+                lastFullAudioScanAt = now
+                _ = muteAndTrackDevices(allOutputAudioDeviceIDs())
+            } else {
+                // Lightweight check on tracked devices + default & system alert outputs
+                var checkTargets = Set(savedAudioMuteStates.keys)
+                if let def = defaultOutputAudioDeviceID() { checkTargets.insert(def) }
+                if let sys = defaultSystemOutputAudioDeviceID() { checkTargets.insert(sys) }
+                _ = muteAndTrackDevices(Array(checkTargets))
             }
         }
         declareUserActivityHeartbeat()
@@ -514,12 +586,12 @@ final class HardwareController {
         }
 
         if muteEnforcementActive {
-            if let wasMuted = savedAudioWasMuted, let dev = savedAudioDeviceID {
+            for (dev, wasMuted) in savedAudioMuteStates {
                 _ = setAudioMuted(wasMuted, deviceID: dev)
             }
+            savedAudioMuteStates.removeAll()
             muteEnforcementActive = false
-            savedAudioDeviceID = nil
-            savedAudioWasMuted = nil
+            lastFullAudioScanAt = nil
         }
 
         releaseSleepAssertions()

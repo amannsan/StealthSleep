@@ -127,7 +127,7 @@ private func runDoctor() -> Int32 {
         print("Auto-Brightness:       \(a ? "Enabled (auto-paused while locked)" : "Disabled")")
     }
     print("Keyboard Backlight:    \(hw.isKeyboardBacklightAvailable ? "Supported" : "Not detected (skipped safely)")")
-    print("Speaker Mute (Audio):  \(hw.isAudioMuteAvailable ? "Supported (CoreAudio)" : "Unavailable")")
+    print("Speaker Mute (Audio):  \(hw.isAudioMuteAvailable ? "Supported (CoreAudio, \(hw.muteableOutputDeviceCount) output device(s))" : "Unavailable")")
     print("Screen Recording:      \(screenCaptureOK ? "Granted (ready for Computer Use)" : "Not granted for current terminal")")
 
     if let trusted = appAccessibilityTrusted {
