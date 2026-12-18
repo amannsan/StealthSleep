@@ -114,4 +114,39 @@ public sealed class CoreLogicTests
     {
         Assert.True(CurtainOverlayManager.IsExcludeFromCaptureSupportedByOS);
     }
+
+    [Fact]
+    public void StealthLogger_WritesAndReadsTailCleanly()
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"StealthSleepLogTest_{Guid.NewGuid():N}");
+        string logPath = Path.Combine(tmpDir, "stealthsleep.log");
+        try
+        {
+            var logger = new StealthLogger(logPath);
+            logger.Info("Lock", "Test line 1");
+            logger.Warn("PowerEvent", "Balanced reset");
+            logger.Error("Brightness", "Sample error");
+
+            string tail2 = logger.ReadTail(2);
+            Assert.DoesNotContain("Test line 1", tail2);
+            Assert.Contains("Balanced reset", tail2);
+            Assert.Contains("Sample error", tail2);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir))
+            {
+                Directory.Delete(tmpDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ConfigStore_DefaultBrightnessReassertSettingsAreSensible()
+    {
+        var cfg = new AppConfig();
+        Assert.True(cfg.DimDisplayBrightness);
+        Assert.True(cfg.ForceBrightnessNudge);
+        Assert.Equal(30, cfg.BrightnessReassertIntervalSeconds);
+    }
 }

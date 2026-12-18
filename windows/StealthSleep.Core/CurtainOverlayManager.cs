@@ -61,6 +61,30 @@ public sealed class CurtainOverlayManager : IDisposable
     public void ReinforceTopMost()
     {
         if (!_active) return;
+
+        Screen[] screens = Screen.AllScreens;
+        bool needsRebuild = _forms.Count != screens.Length;
+
+        if (!needsRebuild)
+        {
+            for (int i = 0; i < _forms.Count; i++)
+            {
+                CurtainForm form = _forms[i];
+                if (form.IsDisposed || !form.Visible || form.Bounds != screens[i].Bounds)
+                {
+                    needsRebuild = true;
+                    break;
+                }
+            }
+        }
+
+        if (needsRebuild)
+        {
+            StealthLogger.Shared.Warn("Curtain", $"Curtain state diverged (forms={_forms.Count}, screens={screens.Length}); rebuilding overlays.");
+            ShowAll();
+            return;
+        }
+
         foreach (CurtainForm form in _forms)
         {
             form.EnsureTopMost();

@@ -25,6 +25,8 @@ internal static class Program
             "lock" => RunLockOrDark("lock", args),
             "dark" => RunLockOrDark("dark", args),
             "unlock" => RunUnlock(),
+            "reassert" => RunReassert(),
+            "logs" => RunLogs(args),
             "status" => RunStatus(),
             "quit" => RunQuit(),
             _ => UnknownCommand(args[0])
@@ -48,6 +50,8 @@ internal static class Program
               stealth-sleep dark [--mute|--no-mute] [--timeout <sec>]
                                                 Darken screen & prevent sleep without input blocking
               stealth-sleep unlock              Immediately unlock & restore brightness/audio (SSH safe)
+              stealth-sleep reassert            Force immediate curtain + brightness 0% re-sync while locked
+              stealth-sleep logs [lines]        Print recent diagnostic logs (power events, brightness drift)
               stealth-sleep set-password        Set or change your unlock password (stored as PBKDF2 hash)
               stealth-sleep status              Print live state, mode, brightness & mute as JSON
               stealth-sleep doctor              Check WDA_EXCLUDEFROMCAPTURE, WMI brightness, Core Audio & config
@@ -209,6 +213,29 @@ internal static class Program
         return 0;
     }
 
+    private static int RunReassert()
+    {
+        string? reply = PipeBridge.SendCommand("reassert", timeoutMs: 5000);
+        if (reply is null)
+        {
+            Console.Error.WriteLine("Error: StealthSleep tray app is not running.");
+            return 1;
+        }
+        Console.WriteLine(reply);
+        return reply.StartsWith("ok:", StringComparison.Ordinal) ? 0 : 1;
+    }
+
+    private static int RunLogs(string[] args)
+    {
+        int lines = 60;
+        if (args.Length >= 2 && int.TryParse(args[1], out int parsed) && parsed > 0)
+        {
+            lines = parsed;
+        }
+        Console.WriteLine(StealthLogger.Shared.ReadTail(lines));
+        return 0;
+    }
+
     private static int RunStatus()
     {
         string? reply = PipeBridge.SendCommand("status");
@@ -298,17 +325,22 @@ internal static class Program
         bool running = PipeBridge.IsAnotherInstanceRunning();
         byte? curBrightness = brightness.GetCurrentBrightness();
 
+        bool hasIoctl = brightness.TryQueryLcdIoctl(out byte ioctlAc, out byte ioctlDc);
+
         Console.WriteLine($"StealthSleep Doctor (Windows v{StealthController.Version})");
         Console.WriteLine("--------------------------------------------------");
         Console.WriteLine($"OS Version:            {Environment.OSVersion}");
         Console.WriteLine($"Architecture:          {System.Runtime.InteropServices.RuntimeInformation.OSArchitecture}");
         Console.WriteLine($"Power Source:          {sleep.PowerSourceDescription}");
         Console.WriteLine($"Config Path:           {store.FilePath}");
+        Console.WriteLine($"Log Path:              {StealthLogger.Shared.LogPath}");
         Console.WriteLine($"Tray App Path:         {ResolveTrayExePath() ?? "Not found"}");
         Console.WriteLine($"Tray App Running:      {(running ? "Yes" : "No")}");
         Console.WriteLine($"Connected Monitors:    {Screen.AllScreens.Length}");
         Console.WriteLine($"Capture Exclusion API: {(excludeOk ? "Supported (WDA_EXCLUDEFROMCAPTURE)" : "UNSUPPORTED (Requires Win10 2004+ / Win11)")}");
         Console.WriteLine($"Laptop WMI Brightness: {(curBrightness is byte b ? $"Supported ({b}%)" : "Not exposed (curtain-only mode works fine)")}");
+        Console.WriteLine($"Direct \\\\.\\LCD IOCTL:  {(hasIoctl ? $"Supported (AC={ioctlAc}%, DC={ioctlDc}%)" : "Unavailable / requires higher privilege (WMI used)")}");
+        Console.WriteLine($"Brightness Re-sync:    Nudge={(cfg.ForceBrightnessNudge ? "ON" : "OFF")}, Interval={cfg.BrightnessReassertIntervalSeconds}s");
         Console.WriteLine($"Speaker Mute (Audio):  {(audio.IsSupported ? $"Supported (Core Audio, {audio.ActiveOutputDeviceCount} active output(s))" : "No active audio output detected")}");
         Console.WriteLine($"Unlock Password:       {(cfg.Password is not null ? "Configured ✓" : "Not set (run `stealth-sleep set-password`)")}");
         Console.WriteLine($"Launch Shortcut:       {cfg.LockShortcut.FormatDisplay()}");

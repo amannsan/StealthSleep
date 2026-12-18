@@ -18,6 +18,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _darkItem;
     private readonly ToolStripMenuItem _muteItem;
     private readonly ToolStripMenuItem _dimItem;
+    private readonly ToolStripMenuItem _nudgeItem;
     private readonly ToolStripMenuItem _setPasswordItem;
     private readonly ToolStripMenuItem _shortcutItem;
     private readonly ToolStripMenuItem _startupItem;
@@ -44,6 +45,11 @@ internal sealed class TrayAppContext : ApplicationContext
             null,
             (_, _) => ToggleDimDisplay());
 
+        _nudgeItem = new ToolStripMenuItem(
+            L10n.Text("Force Brightness Re-sync (1%→0% Nudge)", "輝度 0% を定期強制再同期（WMI対策）"),
+            null,
+            (_, _) => ToggleBrightnessNudge());
+
         _setPasswordItem = new ToolStripMenuItem("", null, (_, _) => OpenPasswordDialog());
         _shortcutItem = new ToolStripMenuItem("", null, (_, _) => OpenShortcutDialog());
         _startupItem = new ToolStripMenuItem(
@@ -68,6 +74,7 @@ internal sealed class TrayAppContext : ApplicationContext
             new ToolStripSeparator(),
             _muteItem,
             _dimItem,
+            _nudgeItem,
             _setPasswordItem,
             _shortcutItem,
             _startupItem,
@@ -93,7 +100,8 @@ internal sealed class TrayAppContext : ApplicationContext
                 {
                     _controller.Unlock("hotkey_dark_unlock");
                 }
-            });
+            },
+            onPowerEvent: eventName => _controller.OnPowerSettingEvent(eventName));
         _hotKeyWindow.ApplyLockShortcut(_controller.Config.LockShortcut);
         _hotKeyWindow.RegisterDarkUnlockShortcut();
 
@@ -146,6 +154,8 @@ internal sealed class TrayAppContext : ApplicationContext
         _lockItem.Text = L10n.Text($"Start StealthSleep{shortcutHint}", $"偽装スリープ開始{shortcutHint}");
         _muteItem.Checked = _controller.Config.MuteSpeakersWhileLocked;
         _dimItem.Checked = _controller.Config.DimDisplayBrightness;
+        _nudgeItem.Checked = _controller.Config.ForceBrightnessNudge;
+        _nudgeItem.Enabled = _controller.Config.DimDisplayBrightness;
         _setPasswordItem.Text = _controller.HasPasswordConfigured
             ? L10n.Text("Change Unlock Password...", "解除パスワードを変更...")
             : L10n.Text("Set Unlock Password...", "解除パスワードを設定...");
@@ -219,6 +229,13 @@ internal sealed class TrayAppContext : ApplicationContext
     private void ToggleDimDisplay()
     {
         _controller.Config.DimDisplayBrightness = !_controller.Config.DimDisplayBrightness;
+        _controller.SaveConfig();
+        RefreshMenuUI();
+    }
+
+    private void ToggleBrightnessNudge()
+    {
+        _controller.Config.ForceBrightnessNudge = !_controller.Config.ForceBrightnessNudge;
         _controller.SaveConfig();
         RefreshMenuUI();
     }
@@ -316,6 +333,9 @@ internal sealed class TrayAppContext : ApplicationContext
             case "unlock":
                 _controller.Unlock("cli");
                 return "ok:unlocked";
+
+            case "reassert":
+                return _controller.ReassertNow("cli_reassert");
 
             case "status":
                 return _controller.BuildStatusJson();

@@ -1,9 +1,11 @@
+using System.Runtime.InteropServices;
 using StealthSleep.Core;
 
 namespace StealthSleep.App;
 
 /// <summary>
-/// Hidden message-only window that handles Win32 RegisterHotKey events.
+/// Hidden message window that handles both Win32 RegisterHotKey events and
+/// real-time WM_POWERBROADCAST notifications (catching WUDFHost power-scheme resets).
 /// </summary>
 internal sealed class HotKeyWindow : NativeWindow, IDisposable
 {
@@ -12,14 +14,40 @@ internal sealed class HotKeyWindow : NativeWindow, IDisposable
 
     private readonly Action _onLock;
     private readonly Action _onUnlockDark;
+    private readonly Action<string> _onPowerEvent;
+    private readonly List<IntPtr> _powerNotifyHandles = new();
+
     private bool _lockRegistered;
     private bool _unlockDarkRegistered;
 
-    public HotKeyWindow(Action onLock, Action onUnlockDark)
+    public HotKeyWindow(Action onLock, Action onUnlockDark, Action<string> onPowerEvent)
     {
         _onLock = onLock;
         _onUnlockDark = onUnlockDark;
+        _onPowerEvent = onPowerEvent;
         CreateHandle(new CreateParams());
+        RegisterPowerNotifications();
+    }
+
+    private void RegisterPowerNotifications()
+    {
+        Guid[] guids =
+        {
+            Win32Api.GUID_POWERSCHEME_PERSONALITY,
+            Win32Api.GUID_ACDC_POWER_SOURCE,
+            Win32Api.GUID_CONSOLE_DISPLAY_STATE,
+            Win32Api.GUID_SESSION_DISPLAY_STATUS
+        };
+
+        foreach (Guid g in guids)
+        {
+            Guid copy = g;
+            IntPtr h = Win32Api.RegisterPowerSettingNotification(Handle, ref copy, Win32Api.DEVICE_NOTIFY_WINDOW_HANDLE);
+            if (h != IntPtr.Zero)
+            {
+                _powerNotifyHandles.Add(h);
+            }
+        }
     }
 
     public bool ApplyLockShortcut(ShortcutSettings settings)
@@ -51,7 +79,6 @@ internal sealed class HotKeyWindow : NativeWindow, IDisposable
             _unlockDarkRegistered = false;
         }
 
-        // Ctrl + Alt + U unlocks dark_only mode only (never bypasses password-protected full_lock)
         _unlockDarkRegistered = Win32Api.RegisterHotKey(
             Handle,
             UnlockDarkHotKeyId,
@@ -75,11 +102,45 @@ internal sealed class HotKeyWindow : NativeWindow, IDisposable
                 return;
             }
         }
+        else if (m.Msg == Win32Api.WM_POWERBROADCAST)
+        {
+            int eventType = m.WParam.ToInt32();
+            if (eventType == Win32Api.PBT_POWERSETTINGCHANGE && m.LParam != IntPtr.Zero)
+            {
+                var setting = Marshal.PtrToStructure<Win32Api.PowerBroadcastSetting>(m.LParam);
+                string label = DescribePowerGuid(setting.PowerSetting);
+                _onPowerEvent($"PBT_POWERSETTINGCHANGE({label}, data={setting.Data})");
+            }
+            else if (eventType == Win32Api.PBT_APMPOWERSTATUSCHANGE)
+            {
+                _onPowerEvent("PBT_APMPOWERSTATUSCHANGE");
+            }
+            else if (eventType == Win32Api.PBT_APMRESUMEAUTOMATIC)
+            {
+                _onPowerEvent("PBT_APMRESUMEAUTOMATIC");
+            }
+        }
+
         base.WndProc(ref m);
+    }
+
+    private static string DescribePowerGuid(Guid g)
+    {
+        if (g == Win32Api.GUID_POWERSCHEME_PERSONALITY) return "PowerSchemePersonality";
+        if (g == Win32Api.GUID_ACDC_POWER_SOURCE) return "AcDcPowerSource";
+        if (g == Win32Api.GUID_CONSOLE_DISPLAY_STATE) return "ConsoleDisplayState";
+        if (g == Win32Api.GUID_SESSION_DISPLAY_STATUS) return "SessionDisplayStatus";
+        return g.ToString();
     }
 
     public void Dispose()
     {
+        foreach (IntPtr h in _powerNotifyHandles)
+        {
+            Win32Api.UnregisterPowerSettingNotification(h);
+        }
+        _powerNotifyHandles.Clear();
+
         if (Handle != IntPtr.Zero)
         {
             if (_lockRegistered) Win32Api.UnregisterHotKey(Handle, LockHotKeyId);

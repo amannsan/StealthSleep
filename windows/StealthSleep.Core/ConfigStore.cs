@@ -32,6 +32,13 @@ public sealed class AppConfig
     public PasswordRecord? Password { get; set; }
     public bool MuteSpeakersWhileLocked { get; set; }
     public bool DimDisplayBrightness { get; set; } = true;
+    /// <summary>
+    /// Performs a brief 1% -> 0% brightness nudge underneath the black curtain during
+    /// periodic &amp; power-event re-assertions to bypass Monitor.sys 0 -> 0 no-op caching.
+    /// </summary>
+    public bool ForceBrightnessNudge { get; set; } = true;
+    /// <summary>Interval in seconds between periodic brightness 0% re-assertions while locked.</summary>
+    public int BrightnessReassertIntervalSeconds { get; set; } = 30;
     public ShortcutSettings LockShortcut { get; set; } = new();
 }
 
