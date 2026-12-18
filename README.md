@@ -97,8 +97,16 @@ flowchart LR
 * **Lid-Open Default (Recommended for Thermals)**: Leave the lid open by default; for AC-only lid-closed operation, see [⚠️ Optional Lid-Closed Clamshell Mode](#-optional-lid-closed-clamshell-mode-ac-power-only--heat-warning).
 
 ### Windows Notes
-* **Works on Laptops & Multi-Monitor Desktops**: Because `WDA_EXCLUDEFROMCAPTURE` excludes the blackout curtain from Windows screen capture (DXGI, Windows.Graphics.Capture, BitBlt) at the DWM compositor level, **every connected monitor** turns pitch-black while AI agents still see crisp full-resolution desktops underneath. Laptop panels are additionally dimmed to `0%` via WMI (and OLED panels emit zero light).
+* **Works on Laptops & Multi-Monitor Desktops**: Because `WDA_EXCLUDEFROMCAPTURE` excludes the blackout curtain from Windows screen capture (DXGI, Windows.Graphics.Capture, BitBlt) at the DWM compositor level, **every connected monitor** turns pitch-black while AI agents still see crisp full-resolution desktops underneath. Laptop panels are additionally dimmed to `0%` via WMI + `\\.\LCD` IOCTL (and OLED panels emit zero light).
+* **Automatic Brightness-Drift Recovery (v2.0.1+)**: On some laptops, background UMDF/power-policy resets (e.g., `WUDFHost.exe`) can silently push the physical backlight back up even while locked. StealthSleep monitors power-setting broadcasts, performs periodic `1% → 0%` WMI/IOCTL re-assertions beneath the black curtain, logs any drift (`DRIFT DETECTED → re-applied 0%`), and self-heals the curtain automatically.
 * **Lid-Closed Operation on Windows**: Windows natively supports "When I close the lid → Do nothing (Plugged in)" in Power Options. Keep in mind that laptops also dissipate heat through the keyboard; if closing the lid disconnects the internal display on your laptop, pair with a virtual display driver (e.g., Virtual Display Driver / IddSampleDriver).
+
+### Verified on Real Hardware
+
+| Platform | Hardware / OS | Field-Tested Verification |
+| :--- | :--- | :--- |
+| **macOS** | MacBook Air (Apple Silicon) · macOS 26.5 | Pitch-black hardware LED `0.0`, full-res `2940×1912` AI screenshots verified while dark, AI synthetic mouse/key passthrough while physical HID blocked, blind IME-independent macOS login password unlock |
+| **Windows** | Lenovo `21C4S0BH00` · Windows 10 | Pitch-black `WDA_EXCLUDEFROMCAPTURE` curtain + WMI `0%`, live AI screen capture maintained, and **automatic recovery from `WUDFHost` brightness drift (`0% → 80% → 0%`)** verified in v2.0.1 |
 
 ---
 
@@ -175,8 +183,10 @@ stealth-sleep dark [--mute] [--clamshell] # Accessibility-free blackout + keep-a
 stealth-sleep unlock                      # Immediately unlock & restore brightness/audio/sleep (SSH safe)
 stealth-sleep status                      # Print live state, mode, brightness, mute & clamshell as JSON
 stealth-sleep doctor                      # Diagnose display API, CoreAudio mute, virtual display & permissions
-stealth-sleep clamshell-setup             # ⚠️ One-time least-privilege setup for lid-closed mode
-stealth-sleep clamshell-remove            # Remove lid-closed sudoers rule & ensure disablesleep 0
+stealth-sleep reassert                    # (Windows) Force immediate curtain + brightness 0% re-sync while locked
+stealth-sleep logs [lines]                # (Windows) Show recent diagnostic logs (power events & drift recovery)
+stealth-sleep clamshell-setup             # ⚠️ (macOS) One-time least-privilege setup for lid-closed mode
+stealth-sleep clamshell-remove            # (macOS) Remove lid-closed sudoers rule & ensure disablesleep 0
 stealth-sleep start                       # Launch the menu bar app
 stealth-sleep quit                        # Safely unlock and quit the menu bar app
 ```

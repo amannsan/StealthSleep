@@ -63,8 +63,16 @@ Mac 上で **AI Computer Use エージェント**（Claude Computer Use、OpenCl
 * **基本は蓋を開けたまま運用（放熱面で推奨）**：AC 電源接続時に蓋を閉じても稼働させたい場合は、後述の [⚠️ オプション：蓋閉じクラムシェル稼働](#-オプション蓋閉じクラムシェル稼働ac電源時限定放熱注意) を自己責任で有効化できます。
 
 ### Windows の補足
-* **ラップトップ＆マルチモニター両対応**：Windows 10 (2004+) / 11 公式の `WDA_EXCLUDEFROMCAPTURE` により、**外付けモニターを含む全画面**を真っ暗にしつつ、AI のスクショ（DXGI / WGC / BitBlt）には裏側の本来の画面がそのまま鮮明に写ります。ノート PC は WMI で内蔵液晶の輝度も `0%` に落とします（有機 EL パネルなら物理的にも完全消灯）。
+* **ラップトップ＆マルチモニター両対応**：Windows 10 (2004+) / 11 公式の `WDA_EXCLUDEFROMCAPTURE` により、**外付けモニターを含む全画面**を真っ暗にしつつ、AI のスクショ（DXGI / WGC / BitBlt）には裏側の本来の画面がそのまま鮮明に写ります。ノート PC は WMI ＋ `\\.\LCD` IOCTL で内蔵液晶の輝度も `0%` に落とします（有機 EL パネルなら物理的にも完全消灯）。
+* **再点灯（輝度ドリフト）の自動検知＆修正（v2.0.1+）**：一部のラップトップでは、`WUDFHost.exe` 等の電源ポリシーリセットによりロック中に実パネルの輝度が元に戻ってしまうことがあります。StealthSleep は電源イベント監視と定期的な `1% → 0%` 強制再同期（Nudge）によってドリフトを自動検知し（`DRIFT DETECTED → re-applied 0%`）、自動で `0%` へ叩き直します。
 * **Windows での蓋閉じ運用**：Windows 標準の電源オプション「カバーを閉じたときの動作：何もしない（電源接続時）」を利用できます（ただしキーボード面からの放熱にはご注意ください。蓋を閉じると画面が切断される機種は仮想ディスプレイドライバと併用してください）。
+
+### 実機検証済みの環境
+
+| OS | 実機 / 環境 | 検証済みの動作 |
+| :--- | :--- | :--- |
+| **macOS** | MacBook Air (Apple Silicon) · macOS 26.5 | ハードウェア輝度 `0.0` 完全消灯、暗転中の `2940×1912` フル解像度 AI スクショ、物理入力ブロック中の AI 合成マウス／キー通過、IME 無視の Mac ログインパスワード解除を実機確認済み |
+| **Windows** | Lenovo `21C4S0BH00` · Windows 10 | `WDA_EXCLUDEFROMCAPTURE` 黒幕＋WMI 輝度 `0%`、暗転中の AI 画面認識維持、および **`WUDFHost` 起因の輝度ドリフト（`0% → 80%`）の自動検知＆ `0%` 自動修正**を v2.0.1 実機で確認済み |
 
 ---
 
@@ -141,8 +149,10 @@ stealth-sleep dark [--mute] [--clamshell] # アクセシビリティ不要のラ
 stealth-sleep unlock                      # 即座に解除＆輝度・音声・スリープ設定を復元（SSH対応）
 stealth-sleep status                      # 状態・モード・輝度・ミュート・クラムシェル状態を JSON 出力
 stealth-sleep doctor                      # 輝度API・CoreAudioミュート・仮想画面・権限を一発診断
-stealth-sleep clamshell-setup             # ⚠️ 蓋閉じ稼働用の初回最小権限セットアップ
-stealth-sleep clamshell-remove            # 蓋閉じ稼働用 sudoers を削除し disablesleep 0 を保証
+stealth-sleep reassert                    # (Windows) ロック中のまま黒幕＋輝度 0% を即座に強制再同期
+stealth-sleep logs [行数]                 # (Windows) 診断ログ（電源イベント・輝度ドリフト修正履歴）を表示
+stealth-sleep clamshell-setup             # ⚠️ (macOS) 蓋閉じ稼働用の初回最小権限セットアップ
+stealth-sleep clamshell-remove            # (macOS) 蓋閉じ稼働用 sudoers を削除し disablesleep 0 を保証
 stealth-sleep start                       # メニューバーアプリを起動
 stealth-sleep quit                        # 安全に解除してアプリを終了
 ```
