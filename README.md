@@ -5,12 +5,12 @@
 <h1 align="center">StealthSleep</h1>
 
 <p align="center">
-  <strong>Zero-interference Fake Sleep for macOS AI Computer Use</strong> — let your AI agents take crisp full-resolution screenshots, move the mouse, click, and type uninterrupted, while your Mac looks pitch-black, stays silent (optional), never sleeps, and unlocks only with your macOS login password.
+  <strong>Zero-interference Fake Sleep for macOS &amp; Windows AI Computer Use</strong> — let your AI agents take crisp full-resolution screenshots, move the mouse, click, and type uninterrupted, while your laptop looks pitch-black, stays silent (optional), never sleeps, and unlocks only with your password.
 </p>
 
 <p align="center">
   <a href="https://www.apple.com/macos/"><img src="https://img.shields.io/badge/macOS-14%2B%20(Apple%20Silicon%20%26%20Intel)-black?logo=apple" alt="macOS 14+" /></a>
-  <a href="https://swift.org/"><img src="https://img.shields.io/badge/Swift-Native%20Zero--Dep-F05138?logo=swift&logoColor=white" alt="Swift Native" /></a>
+  <a href="https://www.microsoft.com/windows"><img src="https://img.shields.io/badge/Windows-10%20(2004%2B)%20%2F%2011-0078D6?logo=windows&logoColor=white" alt="Windows 10/11" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
 </p>
 
@@ -84,21 +84,27 @@ flowchart LR
 
 ---
 
-## Supported Macs
+## Supported Platforms
 
-* **Fully Supported (Pitch-black hardware blackout)**:
-  * **MacBook Air & MacBook Pro** (Apple Silicon via `DisplayServices`, Intel via `IOKit` fallback)
-  * **iMac** (built-in display)
-  * **Apple Studio Display / Pro Display XDR**
-* **Third-Party External Monitors**:
-  * Most non-Apple HDMI / DisplayPort / USB-C monitors do not expose full backlight cutoff via macOS brightness APIs. StealthSleep targets built-in & Apple displays for 100% screenshot-safe hardware blackout.
-* **Lid-Open Default (Recommended for Thermals)**:
-  * By default, keep the lid open on MacBooks (both screen and keyboard backlights are completely off, indistinguishable from powered off, while preserving optimal keyboard-surface heat dissipation).
-  * Need **lid-closed operation** while plugged into AC power? See the optional [⚠️ Lid-Closed Clamshell Mode](#-optional-lid-closed-clamshell-mode-ac-power-only--heat-warning) below.
+| Platform | Screen Blackout Method (100% Screenshot-Safe) | Input Separation (AI vs Human) | Unlock Password | Sleep Prevention | Audio Mute |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **macOS 14+** (Apple Silicon & Intel) | Hardware backlight `0.0` (`DisplayServices` / `IOKit`) | `CGEventTap` (`sourcePID == 0` vs `> 0`) | macOS Login Password (`OpenDirectory`) | 3-Layer IOKit (`PreventUserIdle*` + 30s Heartbeat) | All outputs (`CoreAudio`) |
+| **Windows 10 (2004+) / 11** | Capture-excluded click-through black curtain (`WDA_EXCLUDEFROMCAPTURE` + `WS_EX_TRANSPARENT`) on **all monitors** + laptop WMI brightness `0%` | `SetWindowsHookEx` (`LLKHF_INJECTED` / `LLMHF_INJECTED`) | User-set Password (PBKDF2-SHA256 hash) | `SetThreadExecutionState` + 25s Heartbeat | All active outputs (Core Audio COM) |
+
+### macOS Notes
+* **Fully Supported**: MacBook Air & MacBook Pro (Apple Silicon & Intel), iMac, Apple Studio Display / Pro Display XDR.
+* **Third-Party External Monitors**: Most non-Apple monitors do not allow full hardware backlight cutoff via macOS APIs.
+* **Lid-Open Default (Recommended for Thermals)**: Leave the lid open by default; for AC-only lid-closed operation, see [⚠️ Optional Lid-Closed Clamshell Mode](#-optional-lid-closed-clamshell-mode-ac-power-only--heat-warning).
+
+### Windows Notes
+* **Works on Laptops & Multi-Monitor Desktops**: Because `WDA_EXCLUDEFROMCAPTURE` excludes the blackout curtain from Windows screen capture (DXGI, Windows.Graphics.Capture, BitBlt) at the DWM compositor level, **every connected monitor** turns pitch-black while AI agents still see crisp full-resolution desktops underneath. Laptop panels are additionally dimmed to `0%` via WMI (and OLED panels emit zero light).
+* **Lid-Closed Operation on Windows**: Windows natively supports "When I close the lid → Do nothing (Plugged in)" in Power Options. Keep in mind that laptops also dissipate heat through the keyboard; if closing the lid disconnects the internal display on your laptop, pair with a virtual display driver (e.g., Virtual Display Driver / IddSampleDriver).
 
 ---
 
 ## Installation
+
+### macOS (Build from Source)
 
 Requires macOS 14+ and Xcode Command Line Tools (`xcode-select --install`).
 
@@ -112,7 +118,7 @@ This compiles (zero third-party dependencies), ad-hoc signs, and installs:
 * App bundle: `~/Applications/StealthSleep.app` (override with `INSTALL_DIR=/Applications ./build.sh`)
 * CLI symlink: `~/.local/bin/stealth-sleep` (plus `/opt/homebrew/bin` or `/usr/local/bin` automatically if writable)
 
-### First-Time Setup (Accessibility Permission)
+#### macOS First-Time Setup (Accessibility Permission)
 
 1. Launch **`~/Applications/StealthSleep.app`** (a 🌙 icon appears in your menu bar).
 2. Click **🌙 → Open Accessibility Settings...**
@@ -120,6 +126,26 @@ This compiles (zero third-party dependencies), ad-hoc signs, and installs:
 4. Quit and relaunch `StealthSleep.app` once if needed, then verify **Accessibility: Granted ✓** in the menu bar menu (or run `stealth-sleep doctor`).
 
 > **Safety Guarantee**: StealthSleep will **never** turn off your display unless `AXIsProcessTrusted()` is true **and** the `CGEventTap` has been created and enabled successfully.
+
+### Windows 10 (2004+) / Windows 11
+
+#### Option A: Download Prebuilt `.exe` (No SDK Required)
+1. Download `StealthSleep-v*-windows-x64.zip` from **[GitHub Releases](https://github.com/amannsan/StealthSleep/releases)**.
+2. Extract anywhere and launch **`StealthSleep.exe`** (tray icon appears in the system tray).
+3. Right-click the tray icon → **Set Unlock Password...** (or run `stealth-sleep.exe set-password`).
+4. Press **`Ctrl+Alt+L`** (customizable) or click **Start StealthSleep**. Type your password blindly + `Enter` to unlock!
+
+#### Option B: Build from Source (.NET 8 SDK)
+```powershell
+git clone https://github.com/amannsan/StealthSleep.git
+cd StealthSleep
+.\windows\build.ps1
+# Output: windows\dist\win-x64\StealthSleep.exe & stealth-sleep.exe
+```
+
+> **Windows Safety Notes**:
+> * StealthSleep will **never** engage full lock until an unlock password is set, `WDA_EXCLUDEFROMCAPTURE` succeeds, and both keyboard/mouse hooks are active.
+> * `Ctrl + Alt + Del` is never blocked by Windows and always serves as a physical escape hatch (alongside `stealth-sleep.exe unlock` over SSH).
 
 ---
 

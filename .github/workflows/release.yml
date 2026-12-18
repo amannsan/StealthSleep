@@ -1,0 +1,45 @@
+name: Release (Windows .exe + Source)
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-release:
+    name: Build Windows x64 Release ZIP
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build, test & publish self-contained single-file binaries
+        shell: pwsh
+        run: ./windows/build.ps1 -Runtime win-x64 -OutputDir windows/dist/win-x64
+
+      - name: Package release ZIP
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $stage = "release-stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "windows/dist/win-x64/StealthSleep.exe" "$stage/"
+          Copy-Item "windows/dist/win-x64/stealth-sleep.exe" "$stage/"
+          Copy-Item "README.md" "$stage/"
+          Copy-Item "README.ja.md" "$stage/"
+          Copy-Item "LICENSE" "$stage/"
+          Compress-Archive -Path "$stage/*" -DestinationPath "StealthSleep-$tag-windows-x64.zip" -Force
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: StealthSleep-*-windows-x64.zip

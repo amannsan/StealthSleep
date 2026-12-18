@@ -3,3 +3,7 @@ build/
 .build/
 *.dSYM
 *.sock
+windows/**/bin/
+windows/**/obj/
+windows/dist/
+windows/.vs/

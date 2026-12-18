@@ -5,13 +5,13 @@
 <h1 align="center">StealthSleep</h1>
 
 <p align="center">
-  <strong>AI のスクショ認識・マウス／キーボード操作・自律作業を一切邪魔しない、macOS 向け「偽装スリープ」ツール。</strong><br />
-  画面は完全消灯＆（任意で）スピーカーも無音化、絶対にスリープせず、あなたの Mac ログインパスワードを入れるまで解除されません。
+  <strong>AI のスクショ認識・マウス／キーボード操作・自律作業を一切邪魔しない、macOS &amp; Windows 両対応の「偽装スリープ」ツール。</strong><br />
+  画面は完全消灯＆（任意で）スピーカーも無音化、絶対にスリープせず、パスワードを入れるまで解除されません。
 </p>
 
 <p align="center">
   <a href="https://www.apple.com/macos/"><img src="https://img.shields.io/badge/macOS-14%2B%20(Apple%20Silicon%20%26%20Intel)-black?logo=apple" alt="macOS 14+" /></a>
-  <a href="https://swift.org/"><img src="https://img.shields.io/badge/Swift-Native%20Zero--Dep-F05138?logo=swift&logoColor=white" alt="Swift Native" /></a>
+  <a href="https://www.microsoft.com/windows"><img src="https://img.shields.io/badge/Windows-10%20(2004%2B)%20%2F%2011-0078D6?logo=windows&logoColor=white" alt="Windows 10/11" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
 </p>
 
@@ -50,21 +50,27 @@ Mac 上で **AI Computer Use エージェント**（Claude Computer Use、OpenCl
 
 ---
 
-## 対応する Mac
+## 対応プラットフォーム
 
-* **◎ 完璧に動作（ハードウェア完全消灯＋スクショ 100% 無傷）**
-  * **MacBook Air / MacBook Pro**（Apple Silicon は `DisplayServices`、Intel Mac は `IOKit` フォールバック対応）
-  * **iMac**（内蔵ディスプレイ）
-  * **Apple Studio Display / Pro Display XDR**
-* **△ 一般的な外付けモニター**
-  * サードパーティ製 HDMI / DisplayPort / USB-C モニターは macOS 側からバックライトを完全消灯できない機種が多いため、本ツールは MacBook / iMac の内蔵ディスプレイおよび Apple 製ディスプレイを主な対象としています。
-* **基本は蓋を開けたまま運用（放熱面で推奨）**
-  * 標準モードでは蓋を開けたまま使います（液晶もキーボードも完全消灯するため見た目は電源 OFF と同じで、キーボード面からの放熱も妨げません）。
-  * **AC 電源接続時に蓋を閉じても稼働させたい場合**は、後述の [⚠️ オプション：蓋閉じクラムシェル稼働](#-オプション蓋閉じクラムシェル稼働ac電源時限定放熱注意) を自己責任で有効化できます。
+| OS | 画面真っ暗の仕組み（スクショ 100% 無傷） | 入力分離（AI vs 人間） | 解除パスワード | スリープ防止 | スピーカー無音化 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **macOS 14+** (Apple Silicon & Intel) | ハードウェアバックライト `0.0`（`DisplayServices` / `IOKit`） | `CGEventTap`（`PID == 0` vs `> 0`） | Mac ログインパスワード（`OpenDirectory`） | IOKit 3段構え（30秒ハートビート付） | 全出力（`CoreAudio`） |
+| **Windows 10 (2004+) / 11** | スクショ完全除外＋クリック透過の真っ黒カーテン（`WDA_EXCLUDEFROMCAPTURE`）を**全モニター**に展開 ＋ ラップトップ WMI 輝度 `0%` | `SetWindowsHookEx`（`INJECTED` フラグ） | 初回設定パスワード（PBKDF2-SHA256 保存） | `SetThreadExecutionState`（25秒ハートビート付） | 全アクティブ出力（Core Audio COM） |
+
+### macOS の補足
+* **◎ 完璧に動作**：MacBook Air / MacBook Pro（Apple Silicon & Intel）、iMac、Apple Studio Display / Pro Display XDR。
+* **△ 一般的な外付けモニター**：サードパーティ製モニターは macOS 側からバックライトを完全消灯できない機種が多いため、内蔵ディスプレイおよび Apple 製ディスプレイが主な対象です。
+* **基本は蓋を開けたまま運用（放熱面で推奨）**：AC 電源接続時に蓋を閉じても稼働させたい場合は、後述の [⚠️ オプション：蓋閉じクラムシェル稼働](#-オプション蓋閉じクラムシェル稼働ac電源時限定放熱注意) を自己責任で有効化できます。
+
+### Windows の補足
+* **ラップトップ＆マルチモニター両対応**：Windows 10 (2004+) / 11 公式の `WDA_EXCLUDEFROMCAPTURE` により、**外付けモニターを含む全画面**を真っ暗にしつつ、AI のスクショ（DXGI / WGC / BitBlt）には裏側の本来の画面がそのまま鮮明に写ります。ノート PC は WMI で内蔵液晶の輝度も `0%` に落とします（有機 EL パネルなら物理的にも完全消灯）。
+* **Windows での蓋閉じ運用**：Windows 標準の電源オプション「カバーを閉じたときの動作：何もしない（電源接続時）」を利用できます（ただしキーボード面からの放熱にはご注意ください。蓋を閉じると画面が切断される機種は仮想ディスプレイドライバと併用してください）。
 
 ---
 
 ## インストール
+
+### macOS（ソースからビルド）
 
 macOS 14 以降および Xcode Command Line Tools（`xcode-select --install`）が必要です。
 
@@ -78,7 +84,7 @@ cd StealthSleep
 * アプリ本体：`~/Applications/StealthSleep.app`（`INSTALL_DIR=/Applications ./build.sh` でシステム全体へも配置可）
 * CLI コマンド：`~/.local/bin/stealth-sleep`（書き込み可能なら `/opt/homebrew/bin` または `/usr/local/bin` にも自動リンク）
 
-### 初回セットアップ（アクセシビリティ権限の許可）
+#### macOS 初回セットアップ（アクセシビリティ権限の許可）
 
 1. **`~/Applications/StealthSleep.app`** を開きます（メニューバーに 🌙 アイコンが表示されます）。
 2. **🌙 → 「アクセシビリティ設定を開く...」** をクリックします。
@@ -86,6 +92,26 @@ cd StealthSleep
 4. 必要であれば一度 `StealthSleep` を終了して Finder から起動し直し、メニューバーに **`アクセシビリティ権限: 許可済み ✓`** と表示されれば準備完了です（`stealth-sleep doctor` でも確認できます）。
 
 > **安全設計**：アクセシビリティ権限が許可され、入力イベントタップが正常に有効化できたことを確認するまで、**絶対に画面を暗くしません**。
+
+### Windows 10 (2004+) / Windows 11
+
+#### 方法 A：ビルド済み `.exe` をダウンロード（環境構築不要）
+1. **[GitHub Releases](https://github.com/amannsan/StealthSleep/releases)** から `StealthSleep-v*-windows-x64.zip` をダウンロードして解凍します。
+2. **`StealthSleep.exe`** を起動します（タスクトレイに常駐アイコンが出ます）。
+3. トレイアイコンを右クリック → **「解除パスワードを設定...」** で好きなパスワードを設定します（CLI の `stealth-sleep.exe set-password` でも可）。
+4. **`Ctrl+Alt+L`**（変更可）または **「偽装スリープ開始」** で開始！真っ暗なまま設定したパスワード＋`Enter` で解除できます。
+
+#### 方法 B：ソースからビルド（.NET 8 SDK）
+```powershell
+git clone https://github.com/amannsan/StealthSleep.git
+cd StealthSleep
+.\windows\build.ps1
+# 出力先: windows\dist\win-x64\StealthSleep.exe / stealth-sleep.exe
+```
+
+> **Windows 版の安全設計**：
+> * 解除パスワード未設定のままや、`WDA_EXCLUDEFROMCAPTURE` 非対応 OS・フック失敗時は**絶対に画面を暗くしません**。
+> * `Ctrl + Alt + Del` は Windows の仕様上ブロックされないため、いざというときの物理非常口としても機能します（SSH からの `stealth-sleep.exe unlock` にも対応）。
 
 ---
 
